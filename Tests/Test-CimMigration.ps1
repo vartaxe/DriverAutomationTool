@@ -14,11 +14,12 @@ function Assert-Equal {
 
 function Get-CimInstance {
 	[CmdletBinding()]
-	param ([string]$ClassName)
-	Assert-Equal $ClassName "Win32_BIOS" "BIOS comparison must query Win32_BIOS"
-	if ($script:QueryFails) {
-		throw "Simulated CIM query failure"
+	param ([string]$ClassName, [string]$Filter)
+	if ($ClassName -eq "Win32_PnPEntity") {
+		return $script:FirmwareDevices
 	}
+	Assert-Equal $ClassName "Win32_BIOS" "BIOS comparison must query Win32_BIOS"
+	if ($script:QueryFails) { throw "Simulated CIM query failure" }
 	return $script:BIOS
 }
 
@@ -64,6 +65,14 @@ try {
 			$Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Compare-BIOSVersion"
 		}, $true)
 		. ([scriptblock]::Create($Definition.Extent.Text))
+		foreach ($Name in @("ConvertTo-BIOSVersionObject", "Get-LenovoUefiBiosVersion", "Get-LenovoSystemFirmwareVersion")) {
+			$Helper = $Ast.Find({
+				param ($Node)
+				$Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name
+			}.GetNewClosure(), $true)
+			if ($null -eq $Helper) { throw "Lenovo BIOS comparison helper not found: $Name" }
+			. ([scriptblock]::Create($Helper.Extent.Text))
+		}
 		$DebugMode = $false
 		$TSEnvironment = [pscustomobject]@{ Values = @{} }
 		$TSEnvironment | Add-Member -MemberType ScriptMethod -Name Value -Value {
@@ -76,6 +85,7 @@ try {
 			SystemBiosMajorVersion = 1
 			SystemBiosMinorVersion = 2
 		}
+		$script:FirmwareDevices = @()
 		$script:QueryFails = $false
 		foreach ($CultureName in @("en-US", "ar-SA")) {
 			[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($CultureName)
@@ -91,6 +101,26 @@ try {
 				Assert-Equal ($script:LogEntries -contains "Current BIOS release date detected as 20260629.") $true "Lenovo date must retain Gregorian yyyyMMdd format"
 			}
 		}
+		$script:BIOS.SMBIOSBIOSVersion = "N4FET52W (1.33 )"
+		foreach ($Case in @(
+			@{ Version = "1.34"; Date = "20260629"; Expected = $true },
+			@{ Version = "1.33"; Date = "20260630"; Expected = $false }
+		)) {
+			$TSEnvironment.Values.Clear()
+			Compare-BIOSVersion -ComputerManufacturer "Lenovo" -AvailableBIOSVersion $Case.Version -AvailableBIOSReleaseDate $Case.Date
+			Assert-Equal ($TSEnvironment.Values["NewBIOSAvailable"] -eq $true) $Case.Expected "Lenovo version comparison to UEFI BIOS"
+		}
+		$script:BIOS.SMBIOSBIOSVersion = "N4FET52W (1.47 )"
+		$script:FirmwareDevices = @([pscustomobject]@{
+			CompatibleID = @("UEFI\CC_00010001")
+			HardwareID = @("UEFI\RES_{00000000-0000-0000-0000-000000000000}&REV_0001001D")
+			DeviceID = "UEFI\RES_{00000000-0000-0000-0000-000000000000}"
+		})
+		$TSEnvironment.Values.Clear()
+		Compare-BIOSVersion -ComputerManufacturer "Lenovo" -AvailableBIOSVersion "1.29" -AvailableBIOSReleaseDate "20260630"
+		Assert-Equal ($TSEnvironment.Values["NewBIOSAvailable"] -eq $true) $false "Lenovo installed system firmware version"
+		$script:FirmwareDevices = @()
+		$script:BIOS.SMBIOSBIOSVersion = "1.2.3"
 
 		foreach ($Case in @(
 			@{ Manufacturer = "Dell"; Version = "1.2.4"; Expected = $true },

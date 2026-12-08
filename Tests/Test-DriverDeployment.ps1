@@ -158,6 +158,10 @@ foreach ($Case in @(
 }
 $Result = Confirm-SystemSKU -DriverPackageInput "42;43" -ComputerData ([pscustomobject]@{ SystemSKU = ""; FallbackSKU = "43" })
 if (-not $Result.Detected -or $Result.SystemSKUValue -ne "43") { throw "Fallback SKU failed" }
+$Result = Confirm-SystemSKU -DriverPackageInput "FZ55-3" -ComputerData ([pscustomobject]@{ Manufacturer = "Panasonic"; SystemSKU = "FZ55-3H"; FallbackSKU = "" })
+if (-not $Result.Detected -or $Result.SystemSKUValue -ne "FZ55-3H") { throw "Panasonic variant SKU match failed" }
+$Result = Confirm-SystemSKU -DriverPackageInput "FZ55-1" -ComputerData ([pscustomobject]@{ Manufacturer = "Panasonic"; SystemSKU = "FZ55-10H"; FallbackSKU = "" })
+if ($Result.Detected) { throw "Panasonic SKU prefix collision was accepted" }
 
 function Test-Path { param($Path) $Script:XmlExists }
 $TSEnvironment = New-Object PSObject

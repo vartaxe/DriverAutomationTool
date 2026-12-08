@@ -4,7 +4,10 @@
      Organization:  MSEndpointMgr / Patch My PC
      Filename:      DriverAutomationToolCore.psm1
      Purpose:       Core functions for Driver Automation Tool v2.0
-     Version:       10.3.6.0
+     Version:       10.5.0.0
+
+     Required Notice: Copyright (c) Maurice Daly. All rights reserved.
+     License:       PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
     ===========================================================================
 #>
 
@@ -37,8 +40,8 @@ if ($PSVersionTable.PSVersion.Major -le 5) {
 
 #region Variables
 
-[version]$global:ScriptRelease = "10.3.6.0"
-$global:ScriptBuildDate = "27-10-2026"
+[version]$global:ScriptRelease = "10.5.0.0"
+$global:ScriptBuildDate = "06-12-2026"
 $global:ReleaseNotesURL = "https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/master/Data/DriverAutomationToolNotes.txt"
 $global:DATConfigUrl = "https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/refs/heads/master/Data/DATAPIConfig.json"
 $OEMLinksURL = "https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/master/Data/OEMLinks.xml"
@@ -254,6 +257,63 @@ function New-DATCurlProxyConfigFile {
     $tmpPath = Join-Path ([System.IO.Path]::GetTempPath()) "dat_curl_$([System.IO.Path]::GetRandomFileName()).cfg"
     Set-Content -Path $tmpPath -Value $configContent -Encoding UTF8 -NoNewline
     return $tmpPath
+}
+
+function Get-DATConsoleSettingsKeyName {
+    <#
+    .SYNOPSIS
+        Returns the HKCU\Console subkey the console host reads a program's own settings from.
+    .DESCRIPTION
+        A console window opened for a program is titled with the program's path, and the console
+        host looks for settings under that title with each backslash turned into an underscore.
+        A path inside the Windows folder starts with %SystemRoot% instead of the drive letter:
+        tested against conhost, "%SystemRoot%_System32_conhost.exe" was read and
+        "C:_WINDOWS_System32_conhost.exe" was ignored.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param ([Parameter(Mandatory)][string]$Path)
+
+    $title = $Path
+    $systemRoot = "$env:SystemRoot".TrimEnd('\')
+    if ($systemRoot -and $title.StartsWith("$systemRoot\", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $title = '%SystemRoot%' + $title.Substring($systemRoot.Length)
+    }
+    return $title.Replace('\', '_')
+}
+
+function Disable-DATCurlConsoleQuickEdit {
+    <#
+    .SYNOPSIS
+        Turns off QuickEdit for curl's own console window, so a click in it cannot pause a download.
+    .DESCRIPTION
+        With QuickEdit on, which is the Windows default, one click in a console window starts a
+        text selection, and the console holds back everything written to it until the selection
+        ends. curl then waits on its next progress line and the download stops until someone
+        presses a key in the window. This sets QuickEdit = 0 in the console settings for this
+        curl.exe only, so every other console window keeps it.
+
+        Only Show Window mode needs it, because a hidden window cannot be clicked. Windows
+        Terminal does not read these settings. A failure is logged and never stops the download.
+    #>
+    [CmdletBinding()]
+    param ([Parameter(Mandatory)][string]$CurlPath)
+
+    try {
+        $keyName = Get-DATConsoleSettingsKeyName -Path $CurlPath
+        # .NET rather than the registry provider, which reads [ and ] in a path as wildcards
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Console\$keyName")
+        try {
+            if ($key.GetValue('QuickEdit') -ne 0) {
+                $key.SetValue('QuickEdit', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+                Write-DATLogEntry -Value "- QuickEdit turned off for the CURL window (HKCU\Console\$keyName), so a click in it cannot pause the download" -Severity 1
+            }
+        } finally {
+            $key.Dispose()
+        }
+    } catch {
+        Write-DATLogEntry -Value "[Warning] - Could not turn off QuickEdit for the CURL window: $($_.Exception.Message). A click in that window pauses the download until Esc is pressed in it." -Severity 2
+    }
 }
 
 function Test-DATProxyConnection {
@@ -611,9 +671,38 @@ function Test-DATFileSignature {
 
 #region Bootstrap
 
+function New-DATRegistryKey {
+    <#
+    .SYNOPSIS
+        Creates a registry key, and any missing keys above it, without New-Item.
+    .DESCRIPTION
+        From PowerShell 7.7 the only Windows build is the Microsoft Store (MSIX) package. Even
+        elevated, its container will not open HKLM\SOFTWARE for writing, so New-Item fails on a
+        new key directly below it with "Requested registry access is not allowed".
+        RegistryKey.CreateSubKey from the hive root never opens that key for writing and works on
+        every engine, so HKLM: and HKCU: paths are created that way. Any other path (such as
+        Pester's TestRegistry: drive) falls back to New-Item.
+
+        Internal; Start-DriverAutomationTool.ps1 has the same function for the launcher.
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    if ($Path -match '^(HKLM|HKCU):\\(.+)$') {
+        $hive = if ($Matches[1] -eq 'HKLM') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
+        $key = $hive.CreateSubKey($Matches[2].TrimEnd('\'))
+        if ($null -eq $key) { throw "Could not create registry key '$Path'." }
+        $key.Close()
+    } else {
+        New-Item -Path $Path -Force | Out-Null
+    }
+}
+
 # Create Registry Key
 if ([boolean](Test-Path -Path $global:RegPath -ErrorAction SilentlyContinue) -eq $false) {
-    New-Item -Path $global:RegPath -ItemType directory -Force | Out-Null
+    New-DATRegistryKey -Path $global:RegPath
 }
 
 # Create required directories
@@ -739,12 +828,12 @@ function Set-DATRegistryValue {
     try {
         if (-not ([string]::IsNullOrEmpty($FullOSRegPath))) {
             if ([boolean](Test-Path -Path $FullOSRegPath -ErrorAction SilentlyContinue) -eq $false) {
-                New-Item -Path $FullOSRegPath -Force | Out-Null
+                New-DATRegistryKey -Path $FullOSRegPath
             }
             New-ItemProperty -Path $FullOSRegPath -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
         } elseif (-not ([string]::IsNullOrEmpty($global:RegPath))) {
             if ((Test-Path -Path $global:RegPath) -eq $false) {
-                New-Item -Path $global:RegPath -Force | Out-Null
+                New-DATRegistryKey -Path $global:RegPath
             }
             New-ItemProperty -Path $global:RegPath -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
         }
@@ -1782,6 +1871,27 @@ function Get-DATOEMModelInfo {
 
 #region Download
 
+function Test-DATBuildAbortRequested {
+    <#
+    .SYNOPSIS
+        Says whether a download should stop because the user aborted the build.
+    .DESCRIPTION
+        The Abort button sets RunningState to Aborted in the registry, and it stays Aborted until the
+        next build starts. A Driver Pack Explorer read uses the same download code but is not a build:
+        its Stop button stops the read's runspace, so the build's flag is ignored while a read runs.
+        Without this, every read after an aborted build stopped at once with "download aborted by
+        user". $global:DATDriverPackExplorerRun is per runspace, so a build running alongside a read
+        still honours its own abort.
+    .PARAMETER State
+        The RunningState value already read from the registry.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param ([AllowEmptyString()][AllowNull()][string]$State)
+    if ($global:DATDriverPackExplorerRun) { return $false }
+    return ($State -eq 'Aborted')
+}
+
 function Invoke-DATContentDownload {
     [CmdletBinding()]
     param (
@@ -2039,6 +2149,7 @@ function Invoke-DATContentDownload {
             # Read CURL window style from registry (Silent = Hidden, Show Window = Normal)
             $curlRunMode = (Get-ItemProperty -Path $global:RegPath -Name 'CurlRunMode' -ErrorAction SilentlyContinue).CurlRunMode
             $curlWindowStyle = if ($curlRunMode -eq 'Show Window') { 'Normal' } else { 'Hidden' }
+            if ($curlWindowStyle -eq 'Normal') { Disable-DATCurlConsoleQuickEdit -CurlPath $CurlProcess }
             $curlWorkDir = Split-Path -Path $CurlProcess -Parent
             $DownloadProcess = Start-Process -FilePath $CurlProcess -ArgumentList $CurlArgs -PassThru -WindowStyle $curlWindowStyle -WorkingDirectory $curlWorkDir
             $null = Get-DATRetainedProcessStartTicks -Process $DownloadProcess
@@ -2051,10 +2162,15 @@ function Invoke-DATContentDownload {
             $headerFileChecked = $false
             $lastSpeedBytes = [long]0
             $lastSpeedTime = $DownloadStartTime
+            # Show Window mode: notice when curl writes nothing, which is what a selection left in its
+            # window looks like (a click there before QuickEdit was turned off, or Edit > Mark)
+            $stallBytes = [long]-1
+            $stallSince = Get-Date
+            $stallHintShown = $false
             while (-not $DownloadProcess.HasExited) {
                 # Check for abort
                 $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                if ($abortReg.RunningState -eq 'Aborted') {
+                if (Test-DATBuildAbortRequested -State $abortReg.RunningState) {
                     Write-DATLogEntry -Value "[CURL] Abort detected -- killing curl process" -Severity 2
                     try {
                         $DownloadProcess.Kill()
@@ -2329,7 +2445,7 @@ function Invoke-DATContentDownload {
                         # Check for abort
                         if ($lastRegistryUpdate.ElapsedMilliseconds -ge 500) {
                             $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                            if ($abortReg.RunningState -eq 'Aborted') {
+                            if (Test-DATBuildAbortRequested -State $abortReg.RunningState) {
                                 Write-DATLogEntry -Value "[HttpClient] Abort detected -- cancelling download" -Severity 2
                                 return
                             }
@@ -2856,7 +2972,14 @@ function Invoke-DATDriverFilePackaging {
         New-Item -Path $DriverFolder -ItemType Directory -Force | Out-Null
     }
 
-    Set-DATRegistryValue -Name "RunningMessage" -Value "Extracting $OEM $Model drivers..." -Type String
+    # A Driver Pack Explorer read of individual drivers hands over a folder it has already
+    # extracted and read, so it says what is happening rather than "Extracting"
+    $stageMessage = if ($global:DATDriverPackExplorerRun -and -not [string]::IsNullOrEmpty($FilePath) -and (Test-Path -LiteralPath $FilePath -PathType Container)) {
+        "Gathering the extracted $OEM $Model drivers..."
+    } else {
+        "Extracting $OEM $Model drivers..."
+    }
+    Set-DATRegistryValue -Name "RunningMessage" -Value $stageMessage -Type String
     Set-DATRegistryValue -Name "RunningMode" -Value "Extracting" -Type String
     Write-DATLogEntry -Value "[$OEM] Extracting $Model drivers to $DriverFolder" -Severity 1
 
@@ -3212,6 +3335,17 @@ function Invoke-DATDriverFilePackaging {
         Write-DATLogEntry -Value "[$OEM] Custom drivers injected: $customFileCount files ($customInfCount .inf files)" -Severity 1
     }
 
+    # Security checks before anything is packaged: a Defender scan of everything extracted (a threat
+    # deletes the download and throws, stopping this item) and a CVE check of the drivers, whose
+    # outcome Start-DATModelProcessing reads to hold the package from distribution. Every OEM, the UI
+    # and headless builds all extract through here. A Driver Pack Explorer read builds nothing.
+    if (-not $global:DATDriverPackExplorerRun) {
+        if (Wait-DATBuildPause -Checkpoint "security checks for $OEM $Model") { throw "Build aborted while paused before the security checks for $OEM $Model" }
+        $securityDownloads = @(@($FilePath) + @($SupplementalFilePaths) | Where-Object { -not [string]::IsNullOrEmpty($_) })
+        $null = Invoke-DATSecurityScanStep -Path $DriverFolder -OEM $OEM -Model $Model -OS $OS -Kind 'Driver' `
+            -DownloadPaths $securityDownloads -WorkDirectory $localWorkDir
+    }
+
     # Embed a machine-readable manifest of the package contents (components + INF drivers) so it is
     # captured into the WIM / expanded package and can be read back externally without the tool.
     $null = New-DATDriverManifest -TargetFolder $DriverFolder -OEM $OEM -Model $Model -OS $OS `
@@ -3233,11 +3367,26 @@ function Invoke-DATDriverFilePackaging {
         if (-not [string]::IsNullOrEmpty($DownloadOnlyExtractDestination)) {
             $extractStageDir = Join-Path $DownloadOnlyExtractDestination 'Extracted'
             if (Test-Path $extractStageDir) { Remove-Item -Path $extractStageDir -Recurse -Force -ErrorAction SilentlyContinue }
-            New-Item -Path $extractStageDir -ItemType Directory -Force | Out-Null
-            try {
-                Copy-Item -Path (Join-Path $DriverFolder '*') -Destination $extractStageDir -Recurse -Force -ErrorAction Stop
-            } catch {
-                Write-DATLogEntry -Value "[Warning] - Failed to stage extracted Download Only content: $($_.Exception.Message)" -Severity 2
+            # A Driver Pack Explorer read only reads these files and then deletes them, so it moves
+            # the folder instead of copying it. Both sit under the temp storage path, which makes the
+            # move a rename rather than a second copy of a pack that can run to gigabytes. A build,
+            # or a move that fails, copies as before.
+            $movedToStage = $false
+            if ($global:DATDriverPackExplorerRun -and -not (Test-Path -LiteralPath $extractStageDir)) {
+                try {
+                    Move-Item -LiteralPath $DriverFolder -Destination $extractStageDir -ErrorAction Stop
+                    $movedToStage = $true
+                } catch {
+                    Write-DATLogEntry -Value "[$OEM] Could not move the extracted drivers ($($_.Exception.Message)) -- copying them instead" -Severity 2
+                }
+            }
+            if (-not $movedToStage) {
+                if (-not (Test-Path -LiteralPath $extractStageDir)) { New-Item -Path $extractStageDir -ItemType Directory -Force | Out-Null }
+                try {
+                    Copy-Item -Path (Join-Path $DriverFolder '*') -Destination $extractStageDir -Recurse -Force -ErrorAction Stop
+                } catch {
+                    Write-DATLogEntry -Value "[Warning] - Failed to stage extracted Download Only content: $($_.Exception.Message)" -Severity 2
+                }
             }
             $stagedCount = @(Get-ChildItem -Path $extractStageDir -Recurse -File -ErrorAction SilentlyContinue).Count
             Set-DATRegistryValue -Name "RunningMessage" -Value "Extraction complete ($stagedCount files) - $OEM $Model" -Type String
@@ -6484,12 +6633,16 @@ function Get-DATConfigMgrDeploymentTypeSettings {
         sends no restart prompt for the install. Only -Uninstall (a rollback) exits 3010, and that
         starting ConfigMgr's restart countdown is unverified on a real client.
 
-        BIOS uses "The software install program might force a device restart": the install
-        script runs its own restart countdown (or deliberately none, when automatic restart is
-        disabled), so ConfigMgr must not add a second prompt. The script still exits 3010, so
-        ConfigMgr is expected to wait for the restart before running detection (unverified on a
-        real client) -- detection only trusts the version marker once the device has restarted,
-        and a 0 would be reported as "not detected after installation".
+        BIOS uses the same setting because its install does exit 3010: the script schedules its
+        own restart countdown (or deliberately none, when automatic restart is disabled) and exits
+        before the device has restarted. Detection only trusts the version marker once the device
+        has restarted, so ConfigMgr has to hold detection until after the restart. "The software
+        install program might force a device restart" does not do that: ConfigMgr ran detection as
+        soon as the script exited, and the install was reported as 0x87D00324, "not detected after
+        installation" (issue #973). The cost is that ConfigMgr now owns a restart too: its
+        notification can appear alongside DAT's countdown, whichever restart comes first applies
+        the update, and on a required deployment the client's Computer Restart settings can restart
+        the device even when DAT's automatic restart is disabled.
     #>
     [CmdletBinding()]
     param (
@@ -6509,7 +6662,7 @@ function Get-DATConfigMgrDeploymentTypeSettings {
         InstallationBehaviorType = 'InstallForSystem'
         LogonRequirementType     = 'WhetherOrNotUserLoggedOn'
         UserInteractionMode      = 'Hidden'
-        RebootBehavior           = if ($PackageType -eq 'BIOS') { 'ProgramReboot' } else { 'BasedOnExitCode' }
+        RebootBehavior           = 'BasedOnExitCode'
         # Toast wait (up to 6 minutes) + WIM expansion + PNPUtil / firmware staging.
         MaximumRuntimeMins       = 120
         EstimatedRuntimeMins     = if ($PackageType -eq 'BIOS') { 20 } else { 30 }
@@ -7745,6 +7898,8 @@ function Start-DATModelProcessing {
         [AllowNull()][AllowEmptyString()][string]$DellBiosLogoAction,
         [string]$DebugBuildPath,
         [string]$CustomBrandingPath,
+        # Banner for toasts that use a dark palette (issue #1000)
+        [string]$CustomBrandingDarkPath,
         [string]$HPPasswordBinPath,
         [string]$TeamsWebhookUrl,
         [switch]$TeamsNotificationsEnabled,
@@ -7769,7 +7924,10 @@ function Start-DATModelProcessing {
         [switch]$CreateConfigMgrApplication,
         # ConfigMgr Applications: hours "Remind Me Later" snoozes the prompt before the reminder
         # task asks the client to run the Application again.
-        [ValidateRange(1, 24)][int]$ConfigMgrReminderIntervalHours = 4
+        [ValidateRange(1, 24)][int]$ConfigMgrReminderIntervalHours = 4,
+        # Security scanning settings for this build only (Build Wizard, or a headless BuildConfig
+        # Security block); anything not given uses the saved settings. See Get-DATSecuritySettings.
+        [hashtable]$SecurityOverride
     )
     if (-not $PSBoundParameters.ContainsKey('DellBiosLogoAction')) {
         $DellBiosLogoAction = (Get-ItemProperty -Path $RegPath -Name 'DellBiosLogoAction' -ErrorAction SilentlyContinue).DellBiosLogoAction
@@ -7844,6 +8002,7 @@ function Start-DATModelProcessing {
         if ($MaxDeferrals -gt 0) { $sharedToastParams['MaxDeferrals'] = $MaxDeferrals }
         if ($RestartDelaySeconds -ne 600) { $sharedToastParams['RestartDelaySeconds'] = $RestartDelaySeconds }
         if (-not [string]::IsNullOrEmpty($CustomBrandingPath)) { $sharedToastParams['CustomBrandingPath'] = $CustomBrandingPath }
+        if (-not [string]::IsNullOrEmpty($CustomBrandingDarkPath)) { $sharedToastParams['CustomBrandingDarkPath'] = $CustomBrandingDarkPath }
         if ($ShowBrandingBannerAllToasts) { $sharedToastParams['ShowBrandingBannerAllToasts'] = $true }
         if ($ConfigMgrReminderIntervalHours -ne 4) { $sharedToastParams['ReminderIntervalHours'] = $ConfigMgrReminderIntervalHours }
 
@@ -7895,7 +8054,23 @@ function Start-DATModelProcessing {
                 if (-not [string]::IsNullOrEmpty($texts[$key])) { $cmAppScriptParams[$type][$key] = $texts[$key] }
             }
         }
+        # Every manufacturer's BIOS Application shares these settings; New-DATIntuneInstallScript
+        # only adds the logo switch to a Dell script.
+        if ($DellBiosLogoAction -ne 'DoNotManage') { $cmAppScriptParams['BIOS']['DellBIOSLogoAction'] = $DellBiosLogoAction }
         Write-DATLogEntry -Value "[ConfigMgr App] ConfigMgr Applications will be created alongside packages (toast notifications: $(if ($DisableToast) { 'disabled' } else { 'enabled' }))" -Severity 1
+    }
+
+    # Dell BIOS boot logo (issue #990). Only the generated install script runs the Dell updater, so
+    # the switch reaches Intune Win32 apps and ConfigMgr Applications. A ConfigMgr package or a WIM
+    # is flashed by the admin's own task sequence, which the tool cannot add a switch to.
+    $dellLogoSwitch = ''
+    if ($DellBiosLogoAction -ne 'DoNotManage' -and $PackageType -ne 'Drivers') {
+        if ($RunningMode -eq 'Intune' -or ($RunningMode -eq 'Configuration Manager' -and $CreateConfigMgrApplication)) {
+            $dellLogoSwitch = Get-DATDellBiosLogoSwitch -Action $DellBIOSLogoAction
+            Write-DATLogEntry -Value "[BIOS] Dell BIOS logo action: $DellBIOSLogoAction -- Dell BIOS packages run the updater with $dellLogoSwitch" -Severity 1
+        } else {
+            Write-DATLogEntry -Value "[BIOS] Dell BIOS logo action '$DellBIOSLogoAction' is not applied to this $RunningMode build: only Intune apps and ConfigMgr Applications run the Dell updater. Add the switch to the task sequence step that flashes the BIOS instead." -Severity 2
+        }
     }
 
     # Use user-configured paths if provided, otherwise default to ScriptDirectory sub-folders
@@ -8062,6 +8237,14 @@ function Start-DATModelProcessing {
     Set-DATRegistryValue -Name 'BuildPaused' -Value 0 -Type DWord
     Set-DATRegistryValue -Name 'BuildPauseReason' -Value '' -Type String
 
+    # Security checks: apply this build's settings, report Defender's state and refresh its security
+    # intelligence once, before the first download is scanned.
+    try {
+        Initialize-DATSecurityScan -Override $SecurityOverride
+    } catch {
+        Write-DATLogEntry -Value "[Warning] - Security scanning could not be prepared: $($_.Exception.Message)" -Severity 2
+    }
+
     foreach ($model in $modelList) {
         $currentIndex++
         $oem = $model.OEM
@@ -8083,6 +8266,7 @@ function Start-DATModelProcessing {
         $skipCountBefore = $buildSkipped.Count
         $modelFailReason = ''
         $thisBiosNoMatch = $false
+        $thisBiosLogoUnsupported = ''
         # Version actually packaged for this model, as resolved by the download module. Reset per
         # model so a model that never reaches the download path cannot inherit the previous
         # model's version in the Teams results table.
@@ -8097,6 +8281,10 @@ function Start-DATModelProcessing {
         # the model's result -- see Get-DATIncompleteBuildAction.
         $modelIncompleteAction = ''
         $modelWarning = ''
+        # Set when the CVE check holds this model's driver package or BIOS from distribution
+        $modelSecurityHold = $false
+        $thisBiosSecurityReason = ''
+        $thisBiosSecurityHold = $false
 
         # Proactively refresh Intune token before each model to prevent expiry during long builds
         if ($RunningMode -eq 'Intune' -and -not [string]::IsNullOrEmpty($script:IntuneAuthToken)) {
@@ -8114,6 +8302,10 @@ function Start-DATModelProcessing {
         $catalogBIOSVersion   = if ($model.BIOSVersion) { $model.BIOSVersion } else { '' }
         $modelForceUpdate     = [bool]$model.ForceUpdate
         $modelDownloadURL     = if ($model.DownloadURL) { [string]$model.DownloadURL } else { '' }
+        # Source of the catalog row: HPReference / LenovoReference for a model with no SCCM driver
+        # pack, which the download module builds in Latest Drivers mode. UI rows and BuildConfig both
+        # carry it; empty for every other model.
+        $modelCatalogSource   = if ($model.Source) { [string]$model.Source } else { '' }
 
         # Per-model package-type narrowing. The UI passes a PackageType per model derived from the
         # deployed-version scan, so a model that only needs a BIOS update (driver already current)
@@ -8374,6 +8566,8 @@ function Start-DATModelProcessing {
                     $verifyRemote = $true
                 }
 
+                # Security results recorded from here on belong to this model's driver package
+                $securityResultStart = @(Get-DATSecurityScanResults).Count
                 $catalogVersion = Invoke-DATOEMDownloadModule -OEM $oem `
                     -Model $modelName `
                     -SystemSKU "$baseboards" `
@@ -8392,7 +8586,8 @@ function Start-DATModelProcessing {
                     -ForceRebuild:$modelForceUpdate `
                     -ExistingPackageIds $existingRemoteIds `
                     -VerifyRemoteExistence:$verifyRemote `
-                    -ExtractDownloadOnlyContent $ExtractDownloadOnlyContent
+                    -ExtractDownloadOnlyContent $ExtractDownloadOnlyContent `
+                    -CatalogSource $modelCatalogSource
 
                 if ($global:DATSoftPaqBuildSkipped) {
                     # Say which gate retained the package. The cadence gate returns before the
@@ -8456,6 +8651,53 @@ function Start-DATModelProcessing {
                     }
                 }
 
+                # CVE hold: a package with a finding at or above the hold level (or KEV-listed) is
+                # built but not distributed. The staged package is moved to <Package path>\Held with its
+                # findings, so it can be reviewed and released, and nothing below publishes it. The
+                # deployed package stays current. Download Only builds nothing to hold.
+                $driverSecurity = @(Get-DATSecurityScanResults -Kind 'Driver' -Skip $securityResultStart)
+                $warnSecurity = @($driverSecurity | Where-Object { $_.Outcome -eq 'Warn' })
+                if ($publishDriverPackage -and $RunningMode -ne 'Download Only' -and @($driverSecurity | Where-Object { $_.Outcome -eq 'Hold' }).Count -gt 0) {
+                    $publishDriverPackage = $false
+                    $modelSecurityHold = $true
+                    $securitySettings = Get-DATSecuritySettings
+                    $holdSummary = Get-DATSecurityHoldSummary -Results $driverSecurity
+                    $holdDetail = Get-DATSecurityHoldSummary -Results $driverSecurity -Detailed
+                    $stagedDir = Join-Path $global:TempDirectory "Packaged\$oemPath\$modelPath\$osPkgLabel"
+                    $heldDir = Join-Path $PackagePath "Held\$oemPath\$modelPath\$osPkgLabel"
+                    try {
+                        if (Test-Path -LiteralPath $heldDir) { Remove-Item -LiteralPath $heldDir -Recurse -Force -ErrorAction Stop }
+                        New-Item -Path $heldDir -ItemType Directory -Force | Out-Null
+                        if (Test-Path -LiteralPath $stagedDir) {
+                            Get-ChildItem -LiteralPath $stagedDir -Force | Move-Item -Destination $heldDir -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $stagedDir -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                        [ordered]@{
+                            oem            = $oem
+                            model          = $modelName
+                            os             = $osPkgLabel
+                            architecture   = $arch
+                            packageVersion = $resolvedPkgVersion
+                            platform       = $RunningMode
+                            heldUtc        = (Get-Date).ToUniversalTime().ToString('o')
+                            results        = $driverSecurity
+                        } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $heldDir 'SecurityHold.json') -Encoding UTF8 -Force
+                    } catch {
+                        Write-DATLogEntry -Value "[Security] Could not move the held package to ${heldDir}: $($_.Exception.Message)" -Severity 2
+                    }
+                    $modelFailReason = "Held for security review: $holdDetail. The package was built but not distributed; it is in $heldDir."
+                    Write-DATLogEntry -Value "[$currentIndex/$totalModels] $oem $modelName driver package v$resolvedPkgVersion held from distribution: $holdDetail. Package kept in $heldDir." -Severity 3
+                    Set-DATRegistryValue -Name "RunningMessage" -Value "Held for security review: $oem $modelName" -Type String
+                    $modelWarning = if ($securitySettings.TeamsFindings) { "driver package held for security review -- $holdDetail" } else { "driver package held for security review -- $holdSummary" }
+                } elseif ($warnSecurity.Count -gt 0) {
+                    $warnFindings = @($warnSecurity | ForEach-Object { @($_.Cve.Findings) } | Where-Object { $_.Outcome -eq 'Warn' })
+                    $warnText = "$(@($warnFindings | ForEach-Object { $_.Id } | Sort-Object -Unique).Count) known vulnerability finding(s) below the hold level"
+                    if ((Get-DATSecuritySettings).TeamsFindings) {
+                        $warnText += ': ' + ((@($warnFindings | ForEach-Object { "$($_.Id) ($($_.Severity))" } | Sort-Object -Unique)) -join ', ')
+                    }
+                    $modelWarning = if ([string]::IsNullOrEmpty($modelWarning)) { $warnText } else { "$modelWarning; $warnText" }
+                }
+
                 # Intune: Create and upload Win32 app after packaging
                 if ($RunningMode -eq 'Intune' -and $publishDriverPackage) {
                     $wimPath = Join-Path $global:TempDirectory "Packaged\$oemPath\$modelPath\$osPkgLabel\DriverPackage.wim"
@@ -8485,6 +8727,7 @@ function Start-DATModelProcessing {
                         if ($RestartDelaySeconds -ne 600) { $intuneParams['RestartDelaySeconds'] = $RestartDelaySeconds }
                         if (-not [string]::IsNullOrEmpty($DebugBuildPath)) { $intuneParams['DebugBuildPath'] = $DebugBuildPath }
                         if (-not [string]::IsNullOrEmpty($CustomBrandingPath)) { $intuneParams['CustomBrandingPath'] = $CustomBrandingPath }
+                        if (-not [string]::IsNullOrEmpty($CustomBrandingDarkPath)) { $intuneParams['CustomBrandingDarkPath'] = $CustomBrandingDarkPath }
                         if (-not [string]::IsNullOrEmpty($CustomToastTitle)) { $intuneParams['CustomToastTitle'] = $CustomToastTitle }
                         if (-not [string]::IsNullOrEmpty($CustomToastBody)) { $intuneParams['CustomToastBody'] = $CustomToastBody }
                         if (-not [string]::IsNullOrEmpty($CustomToastGreeting)) { $intuneParams['CustomToastGreeting'] = $CustomToastGreeting }
@@ -8878,6 +9121,8 @@ function Start-DATModelProcessing {
                     $dlDestDir = Join-Path $StoragePath "$oemPath\$modelPath"
                     $dlFileExists = (Test-Path $dlDestDir) -and @(Get-ChildItem -Path $dlDestDir -File -ErrorAction SilentlyContinue).Count -gt 0
                     if ($dlFileExists) { $driverPackageSuccessCount++; $packagesCreated++ }
+                } elseif ($modelSecurityHold) {
+                    # Held for security review: built but not distributed, so not a created package
                 } elseif ((Test-Path $drvWimCheck) -or $script:driverPipelineSuccess) { $driverPackageSuccessCount++; $packagesCreated++ }
                 $script:driverPipelineSuccess = $false
                 # Flush the counter immediately rather than waiting for the end of the model
@@ -9048,11 +9293,51 @@ function Start-DATModelProcessing {
                         if (-not $fujitsuCheck.Flashable) { $fujitsuNotFlashable = $fujitsuCheck.Reason }
                     }
 
+                    # Dell's updater rejects a switch it does not recognise, so a package built with a
+                    # logo switch this updater lacks would fail to flash on every device (issue #990).
+                    if ($oem -eq 'Dell' -and $dellLogoSwitch -and -not [string]::IsNullOrEmpty($biosFilePath)) {
+                        try {
+                            if (-not (Test-DATDellBiosLogoSwitchSupport -BiosFilePath $biosFilePath -Switch $dellLogoSwitch)) {
+                                $thisBiosLogoUnsupported = "The Dell BIOS updater does not support $dellLogoSwitch (Dell BIOS logo action: $DellBIOSLogoAction)"
+                            }
+                        } catch {
+                            $thisBiosLogoUnsupported = "The Dell BIOS updater could not be checked for $dellLogoSwitch ($($_.Exception.Message))"
+                        }
+                    }
+
+                    # Security checks on the BIOS download: a Defender threat deletes it and skips the BIOS
+                    # (Invoke-DATSecurityScanStep throws); a CVE hold skips packaging it and keeps the
+                    # download for review. Only when nothing else already rules the BIOS out.
+                    if (-not [string]::IsNullOrEmpty($biosFilePath) -and -not $fujitsuNotFlashable -and -not $thisBiosLogoUnsupported) {
+                        try {
+                            $biosSecurity = Invoke-DATSecurityScanStep -Path $biosFilePath -OEM $oem -Model $modelName -OS 'BIOS' `
+                                -Kind 'BIOS' -BiosVersion "$($biosEntry.Version)" -DownloadPaths @($biosFilePath)
+                            if ($biosSecurity.Outcome -eq 'Hold' -and $RunningMode -ne 'Download Only') {
+                                $thisBiosSecurityHold = $true
+                                $thisBiosSecurityReason = "Held for security review: $(Get-DATSecurityHoldSummary -Results @($biosSecurity) -Detailed). The BIOS was not packaged; the download is kept in $biosDownloadDir."
+                            } elseif ($biosSecurity.Outcome -eq 'Warn') {
+                                $biosWarnText = 'BIOS has known vulnerability finding(s) below the hold level -- see the log'
+                                $modelWarning = if ([string]::IsNullOrEmpty($modelWarning)) { $biosWarnText } else { "$modelWarning; $biosWarnText" }
+                            }
+                        } catch {
+                            $thisBiosSecurityReason = $_.Exception.Message
+                        }
+                    }
+
                     if ([string]::IsNullOrEmpty($biosFilePath)) {
                         Write-DATLogEntry -Value "[Warning] - BIOS download failed for $oem $modelName -- skipping BIOS" -Severity 2
+                    } elseif ($thisBiosSecurityReason) {
+                        Write-DATLogEntry -Value "[Warning] - $oem $modelName BIOS v$($biosEntry.Version) skipped -- $thisBiosSecurityReason" -Severity 2
+                        Set-DATRegistryValue -Name "RunningMessage" -Value "BIOS skipped (security): $oem $modelName" -Type String
+                        if ($thisBiosSecurityHold) {
+                            $modelWarning = if ([string]::IsNullOrEmpty($modelWarning)) { 'BIOS held for security review' } else { "$modelWarning; BIOS held for security review" }
+                        }
                     } elseif ($fujitsuNotFlashable) {
                         Write-DATLogEntry -Value "[Warning] - $oem $modelName BIOS v$($biosEntry.Version) cannot be deployed silently from Windows -- $fujitsuNotFlashable. Skipping BIOS; update this model's BIOS with Fujitsu's own tools." -Severity 2
                         Set-DATRegistryValue -Name "RunningMessage" -Value "BIOS skipped (no silent Windows update from Fujitsu): $oem $modelName" -Type String
+                    } elseif ($thisBiosLogoUnsupported) {
+                        Write-DATLogEntry -Value "[Warning] - $oem $modelName BIOS v$($biosEntry.Version) skipped -- $thisBiosLogoUnsupported. Set the Dell BIOS logo action to Do not manage to package this update." -Severity 2
+                        Set-DATRegistryValue -Name "RunningMessage" -Value "BIOS skipped (logo switch not supported): $oem $modelName" -Type String
                     } else {
                         # Package the BIOS exe (extract HP/Lenovo, direct for Dell)
                         # ConfigMgr: stage files directly | Intune: compress into WIM
@@ -9091,8 +9376,10 @@ function Start-DATModelProcessing {
                                 if ($MaxDeferrals -gt 0) { $intuneParams['MaxDeferrals'] = $MaxDeferrals }
                                 if (-not [string]::IsNullOrEmpty($MaintenanceWindowsJson)) { $intuneParams['MaintenanceWindowsJson'] = $MaintenanceWindowsJson }
                                 if ($RestartDelaySeconds -ne 600) { $intuneParams['RestartDelaySeconds'] = $RestartDelaySeconds }
+                                if ($dellLogoSwitch) { $intuneParams['DellBIOSLogoAction'] = $DellBIOSLogoAction }
                                 if (-not [string]::IsNullOrEmpty($DebugBuildPath)) { $intuneParams['DebugBuildPath'] = $DebugBuildPath }
                                 if (-not [string]::IsNullOrEmpty($CustomBrandingPath)) { $intuneParams['CustomBrandingPath'] = $CustomBrandingPath }
+                                if (-not [string]::IsNullOrEmpty($CustomBrandingDarkPath)) { $intuneParams['CustomBrandingDarkPath'] = $CustomBrandingDarkPath }
                                 if (-not [string]::IsNullOrEmpty($HPPasswordBinPath)) { $intuneParams['HPPasswordBinPath'] = $HPPasswordBinPath }
                                 if (-not [string]::IsNullOrEmpty($CustomBIOSToastTitle)) { $intuneParams['CustomToastTitle'] = $CustomBIOSToastTitle }
                                 if (-not [string]::IsNullOrEmpty($CustomBIOSToastBody)) { $intuneParams['CustomToastBody'] = $CustomBIOSToastBody }
@@ -9385,6 +9672,8 @@ function Start-DATModelProcessing {
             # Microsoft Surface BIOS ships via driver injection -- not a failure
             if ($oem -ne 'Microsoft') {
                 $biosReason = if ($thisBiosNoMatch) { 'No BIOS update found in catalog' }
+                              elseif ($thisBiosLogoUnsupported) { $thisBiosLogoUnsupported }
+                              elseif ($thisBiosSecurityReason) { $thisBiosSecurityReason }
                               elseif (-not [string]::IsNullOrEmpty($modelFailReason)) { $modelFailReason }
                               else { 'BIOS package was not created -- see log for details' }
                 $buildFailures.Add([pscustomobject]@{ OEM = $oem; Model = $modelName; PackageType = 'BIOS'; OS = "$os"; Reason = $biosReason })
@@ -9406,6 +9695,7 @@ function Start-DATModelProcessing {
                      elseif ($driverPackageSuccessCount -gt $drvSuccessBefore -and $modelIncompleteAction -eq 'KeepExisting') { 'Incomplete' }
                      elseif ($driverPackageSuccessCount -gt $drvSuccessBefore -and $modelIncompleteAction -eq 'PublishPartial') { 'Partial' }
                      elseif ($driverPackageSuccessCount -gt $drvSuccessBefore) { 'Updated' }
+                     elseif ($modelSecurityHold) { 'Held' }
                      else { 'Failed' }
         # Surface BIOS ships inside the driver package -- reported as not applicable, not failed.
         $biosStatus = if ($modelPackageType -notin @('BIOS', 'All')) { '' }
@@ -9413,6 +9703,7 @@ function Start-DATModelProcessing {
                       elseif ($biosWasSkipped) { 'Current' }
                       elseif ($thisBiosNoMatch) { 'No update' }
                       elseif ($biosPackageSuccessCount -gt $biosSuccessBefore) { 'Updated' }
+                      elseif ($thisBiosSecurityHold) { 'Held' }
                       else { 'Failed' }
         $rowDriverVersion = if (-not [string]::IsNullOrEmpty($modelDriverVersion)) { "$modelDriverVersion" }
                             elseif (-not [string]::IsNullOrEmpty($catalogDriverVersion)) { "$catalogDriverVersion" }
@@ -9451,6 +9742,15 @@ function Start-DATModelProcessing {
         if ($interModelReg.RunningState -eq 'Aborted') {
             Write-DATLogEntry -Value "--- Build aborted by user after model $currentIndex ---" -Severity 2
             return
+        }
+
+        # A Defender threat with the "stop the whole build" policy ends the run here. The remaining
+        # models are not processed; the summary, failures report and notifications below still run.
+        if (Test-DATSecurityStopBuild) {
+            $remaining = $totalModels - $currentIndex
+            Write-DATLogEntry -Value "--- Build stopped after model $currentIndex by the security policy: Microsoft Defender found a threat. $remaining model(s) not processed. ---" -Severity 3
+            Set-DATRegistryValue -Name "RunningMessage" -Value "Build stopped: Microsoft Defender found a threat" -Type String
+            break
         }
     }
 
@@ -9639,6 +9939,7 @@ function ConvertTo-DATBuildStatusLabel {
         # deployed yet -- the partial package was published.
         'Incomplete' { 'No (incomplete build, existing kept)' }
         'Partial'    { 'Yes (incomplete)' }
+        'Held'       { 'No (held for security review)' }
         'Failed'     { 'Failed' }
         'No update'  { 'No update found' }
         'N/A'        { 'N/A' }
@@ -9957,6 +10258,7 @@ function Send-DATTeamsNotification {
             'Current'    { if ($ver) { "$ver (current)" } else { 'Current' } }
             'Incomplete' { if ($ver) { "$ver kept (incomplete build)" } else { 'Incomplete build' } }
             'Partial'    { if ($ver) { "$ver (incomplete)" } else { 'Updated (incomplete)' } }
+            'Held'       { if ($ver) { "$ver held (security review)" } else { 'Held (security review)' } }
             'Failed'     { 'Failed' }
             'No update'  { 'No update found' }
             'N/A'        { 'N/A' }
@@ -10306,6 +10608,9 @@ function Export-DATBuildConfig {
         [bool]$CleanTempOnExit = $true,
         [bool]$CreateIntuneWinOnly = $false,
         [bool]$ShowBrandingBannerAllToasts = $false,
+        # Toast banner images: the standard one and the one for dark palettes (issue #1000)
+        [AllowEmptyString()][string]$CustomBrandingPath = '',
+        [AllowEmptyString()][string]$CustomBrandingDarkPath = '',
         [AllowEmptyString()][string]$ToastThemeJson = '',
         [bool]$ShowInstallProgress = $false,
         [bool]$SilentDuringAutopilot = $true,
@@ -10314,7 +10619,10 @@ function Export-DATBuildConfig {
         [bool]$DownloadOnlyExtractContent = $true,
         [bool]$PackageRetentionEnabled = $false,
         [int]$PackageRetentionCount = 0,
-        [bool]$DeleteSourceFolderOnRemoval = $false
+        [bool]$DeleteSourceFolderOnRemoval = $false,
+        # Security scanning settings for the scheduled run; the saved settings when not given. The NVD
+        # API key is never written here -- the run reads it from the registry.
+        [hashtable]$Security
     )
 
     $DellBiosLogoAction = Resolve-DATDellBiosLogoAction -Action $DellBiosLogoAction
@@ -10330,6 +10638,11 @@ function Export-DATBuildConfig {
         # and intentionally omits OSBuild. (#785)
         $modelBuild = if (-not [string]::IsNullOrEmpty($m.Build)) { $m.Build } elseif (-not [string]::IsNullOrEmpty($m.OSBuild)) { $m.OSBuild } else { '' }
         if (-not [string]::IsNullOrEmpty($modelBuild) -and $modelBuild -ne 'All') { $entry['OSBuild'] = $modelBuild }
+        # A model its OEM publishes no SCCM driver pack for (catalog Source HPReference or
+        # LenovoReference) is built in Latest Drivers mode whatever the build type, and the scheduled
+        # run needs the Source to know that. Only those two are written, so a pack model's entry is
+        # unchanged.
+        if (Test-DATReferenceCatalogSource -OEM "$($m.OEM)" -Source "$($m.Source)") { $entry['Source'] = [string]$m.Source }
         $entry
     }
 
@@ -10350,6 +10663,8 @@ function Export-DATBuildConfig {
         BIOSRestartDelayMinutes    = $BIOSRestartDelayMinutes
         CreateIntuneWinOnly        = $CreateIntuneWinOnly
         ShowBrandingBannerAllToasts = $ShowBrandingBannerAllToasts
+        CustomBrandingPath         = $CustomBrandingPath
+        CustomBrandingDarkPath     = $CustomBrandingDarkPath
         CreateConfigMgrApplication = $CreateConfigMgrApplication
         ConfigMgrReminderIntervalHours = $ConfigMgrReminderIntervalHours
         DownloadOnlyExtractContent = $DownloadOnlyExtractContent
@@ -10370,6 +10685,7 @@ function Export-DATBuildConfig {
             RetainCount                 = $PackageRetentionCount
             DeleteSourceFolderOnRemoval = $DeleteSourceFolderOnRemoval
         }
+        Security                   = $securityBlock
         Models                     = @($modelArray)
     }
 
@@ -10410,7 +10726,6 @@ function Import-DATBuildConfig {
     }
     if ([string]::IsNullOrEmpty($config.OS)) { throw "BuildConfig must specify 'OS'" }
     if ([string]::IsNullOrEmpty($config.Architecture)) { throw "BuildConfig must specify 'Architecture'" }
-
     # Support multiple OS values: semicolon-separated string or JSON array
     $osList = if ($config.OS -is [array]) {
         $config.OS
@@ -10443,8 +10758,17 @@ function Import-DATBuildConfig {
                 CustomDriverPath = $null
                 Version          = $null
                 BIOSVersion      = $null
+                # Written by Export-DATBuildConfig for a reference model only (see there)
+                Source           = if ($m.Source) { [string]$m.Source } else { '' }
             }
         }
+    }
+
+    # The schedule export used to split DP groups on '|' when they are saved joined with ';;', so
+    # two or more groups were written as one name no site has. A schedule keeps that file until it
+    # is next saved, so the names are repaired here rather than only at export.
+    if ($config.ConfigMgr -and $config.ConfigMgr.DistributionPointGroups) {
+        $config.ConfigMgr.DistributionPointGroups = @($config.ConfigMgr.DistributionPointGroups | ForEach-Object { $_ -split ';;' } | Where-Object { $_ })
     }
 
     [PSCustomObject]@{
@@ -10464,6 +10788,8 @@ function Import-DATBuildConfig {
         BIOSRestartDelayMinutes   = if ($config.BIOSRestartDelayMinutes) { [int]$config.BIOSRestartDelayMinutes } else { 10 }
         CreateIntuneWinOnly       = [bool]$config.CreateIntuneWinOnly
         ShowBrandingBannerAllToasts = [bool]$config.ShowBrandingBannerAllToasts
+        CustomBrandingPath        = [string]$config.CustomBrandingPath
+        CustomBrandingDarkPath    = [string]$config.CustomBrandingDarkPath
         CreateConfigMgrApplication = [bool]$config.CreateConfigMgrApplication
         ConfigMgrReminderIntervalHours = if ($config.ConfigMgrReminderIntervalHours -and [int]$config.ConfigMgrReminderIntervalHours -ge 1 -and
             [int]$config.ConfigMgrReminderIntervalHours -le 24) { [int]$config.ConfigMgrReminderIntervalHours } else { 4 }
@@ -10482,6 +10808,9 @@ function Import-DATBuildConfig {
         SilentDuringAutopilot     = if ($null -ne $config.SilentDuringAutopilot) { [bool]$config.SilentDuringAutopilot } else { $true }
         WimEngine                 = if ($config.WimEngine) { $config.WimEngine } else { $null }
         CompressionLevel          = if ($config.CompressionLevel) { $config.CompressionLevel } else { $null }
+        # Defender scan and CVE check settings for this run. Only valid names and values are kept;
+        # anything missing (or a config with no Security block) uses the saved settings.
+        Security                  = if ($null -ne $config.Security) { ConvertTo-DATSecurityOverride -InputObject $config.Security } else { $null }
         Models                    = @($models)
         Intune                    = $config.Intune
         ConfigMgr                 = $config.ConfigMgr
@@ -10722,7 +11051,7 @@ function Set-DATRunState {
 
     try {
         $path = Get-DATRunStateRegPath
-        if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+        if (-not (Test-Path $path)) { New-DATRegistryKey -Path $path }
 
         if ($State -eq 'Running') {
             # A fresh run replaces the previous marker wholesale -- the caller has already read and
@@ -11592,6 +11921,14 @@ function Invoke-DATConcurrentDriverDownload {
         download when MaxConcurrency is 1 or system curl is unavailable, preserving existing behaviour.
     .PARAMETER Items
         Objects each exposing .Url (https), .FileName and .Name (display name for logs/failures).
+    .PARAMETER OnDownloaded
+        Runs for each file as soon as it has landed, called as & $OnDownloaded <item> <state>. A
+        Driver Pack Explorer read uses it to extract and list each driver while the others are still
+        downloading; a build passes none and is unchanged. In the concurrent path it runs after the
+        free download slots are refilled, so the remaining downloads carry on while it works. An
+        error it throws stops the downloads, as an abort does.
+    .PARAMETER OnDownloadedState
+        Passed to -OnDownloaded as its second argument.
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
@@ -11600,7 +11937,9 @@ function Invoke-DATConcurrentDriverDownload {
         [Parameter(Mandatory)][string]$DestinationDirectory,
         [Parameter(Mandatory)][AllowEmptyString()][string]$OEM,
         [AllowEmptyString()][string]$Model = '',
-        [int]$MaxConcurrency = 1
+        [int]$MaxConcurrency = 1,
+        [scriptblock]$OnDownloaded,
+        [object]$OnDownloadedState
     )
 
     if (-not (Test-Path -LiteralPath $DestinationDirectory)) {
@@ -11620,7 +11959,7 @@ function Invoke-DATConcurrentDriverDownload {
         $i = 0
         foreach ($it in $list) {
             $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-            if ($abortReg.RunningState -eq 'Aborted') { throw "$OEM download aborted by user" }
+            if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "$OEM download aborted by user" }
             $i++
             Set-DATRegistryValue -Name "RunningMessage" -Value "Downloading $OEM driver $i of ${total}: $($it.Name)" -Type String
             Set-DATRegistryValue -Name "BytesTransferred" -Value "$i" -Type String
@@ -11629,6 +11968,10 @@ function Invoke-DATConcurrentDriverDownload {
             } catch {
                 Write-DATLogEntry -Value "[$OEM] Download failed for $($it.FileName): $($_.Exception.Message) -- skipping" -Severity 3
                 Add-DATDriverDownloadFailure -OEM $OEM -Model $Model -Driver "$($it.Name)" -Reason "Download failed: $($_.Exception.Message)"
+            }
+            if ($OnDownloaded -and (Test-Path -LiteralPath (Join-Path $DestinationDirectory $it.FileName))) {
+                # $null =: anything the callback writes would otherwise join the file names returned
+                $null = & $OnDownloaded $it $OnDownloadedState
             }
         }
     } else {
@@ -11642,17 +11985,22 @@ function Invoke-DATConcurrentDriverDownload {
         try { $proxyArgs = Get-DATCurlProxyArgs } catch { $proxyArgs = '' }
         $curlRunMode = (Get-ItemProperty -Path $global:RegPath -Name 'CurlRunMode' -ErrorAction SilentlyContinue).CurlRunMode
         $winStyle = if ($curlRunMode -eq 'Show Window') { 'Normal' } else { 'Hidden' }
+        if ($winStyle -eq 'Normal') { Disable-DATCurlConsoleQuickEdit -CurlPath $systemCurl }
 
         $queue = [System.Collections.Generic.Queue[object]]::new()
         foreach ($it in $list) { $queue.Enqueue($it) }
         $activeProcs = @{}    # FileName -> @{ Proc; Item }
         $failedItems = New-Object System.Collections.Generic.List[object]
+        # Files that have landed and still wait for -OnDownloaded (only ever filled when it is given).
+        # ::new() and .ToArray(), not New-Object and @(): @() on an empty list New-Object made throws
+        # "Argument types do not match" on both engines.
+        $landedItems = [System.Collections.Generic.List[object]]::new()
         $startTime = Get-Date
 
         try {
             while ($queue.Count -gt 0 -or $activeProcs.Count -gt 0) {
                 $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                if ($abortReg.RunningState -eq 'Aborted') { throw "$OEM download aborted by user" }
+                if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "$OEM download aborted by user" }
 
                 # Fill slots up to the concurrency limit.
                 while ($activeProcs.Count -lt $MaxConcurrency -and $queue.Count -gt 0) {
@@ -11672,6 +12020,10 @@ function Invoke-DATConcurrentDriverDownload {
                     Write-DATLogEntry -Value "[$OEM] Started download: $($it.Name) (PID $($proc.Id))" -Severity 1
                 }
 
+                # Files that landed last pass, now that the free slots are downloading again
+                foreach ($landed in $landedItems.ToArray()) { $null = & $OnDownloaded $landed $OnDownloadedState }
+                $landedItems.Clear()
+
                 # Reap completed processes.
                 $finishedNames = @($activeProcs.Keys | Where-Object { $activeProcs[$_].Proc.HasExited })
                 foreach ($fn in $finishedNames) {
@@ -11680,6 +12032,7 @@ function Invoke-DATConcurrentDriverDownload {
                     $sizeOk = (Test-Path -LiteralPath $outFile) -and ((Get-Item -LiteralPath $outFile -ErrorAction SilentlyContinue).Length -gt 0)
                     if ($entry.Proc.ExitCode -eq 0 -and $sizeOk) {
                         Write-DATLogEntry -Value "[$OEM] Download completed: $($entry.Item.Name)" -Severity 1
+                        if ($OnDownloaded) { $landedItems.Add($entry.Item) }
                     } else {
                         Write-DATLogEntry -Value "[$OEM] Download failed (curl exit $($entry.Proc.ExitCode)): $($entry.Item.Name) -- will retry sequentially" -Severity 2
                         [void]$failedItems.Add($entry.Item)
@@ -11702,6 +12055,9 @@ function Invoke-DATConcurrentDriverDownload {
 
                 Start-Sleep -Seconds 2
             }
+            # The last files to land
+            foreach ($landed in $landedItems.ToArray()) { $null = & $OnDownloaded $landed $OnDownloadedState }
+            $landedItems.Clear()
         } finally {
             foreach ($fn in @($activeProcs.Keys)) {
                 $p = $activeProcs[$fn].Proc
@@ -11718,7 +12074,7 @@ function Invoke-DATConcurrentDriverDownload {
             Write-DATLogEntry -Value "[$OEM] Retrying $($failedItems.Count) failed download(s) sequentially..." -Severity 2
             foreach ($it in $failedItems) {
                 $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                if ($abortReg.RunningState -eq 'Aborted') { throw "$OEM download aborted by user" }
+                if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "$OEM download aborted by user" }
                 Set-DATRegistryValue -Name "RunningMessage" -Value "Retrying $OEM driver: $($it.Name)" -Type String
                 try {
                     Invoke-DATContentDownload -DownloadURL $it.Url -DownloadDestination $DestinationDirectory
@@ -11727,6 +12083,8 @@ function Invoke-DATConcurrentDriverDownload {
                 }
                 if (-not (Test-Path -LiteralPath (Join-Path $DestinationDirectory $it.FileName))) {
                     Add-DATDriverDownloadFailure -OEM $OEM -Model $Model -Driver "$($it.Name)" -Reason 'Download failed after concurrent and sequential retry'
+                } elseif ($OnDownloaded) {
+                    $null = & $OnDownloaded $it $OnDownloadedState
                 }
             }
         }
@@ -11768,6 +12126,43 @@ function Get-DcuNameSignature {
         if ($vendor) { return "$vendor graphics" }
     }
     return ($toks -join ' ')
+}
+
+function Get-DATLenovoNameSignature {
+    <#
+    .SYNOPSIS
+        Newest-per-component collapse key for Lenovo Model-XML package titles.
+    .DESCRIPTION
+        Takes the title before ' - ' (the OS range), lower-cases and tokenises it, and drops stop
+        words and version-like tokens: plain numbers and dotted or dashed versions (1809, 2.0,
+        v2.1.3), OS releases (22H2, Win11), architectures, ordinals (11th) and Lenovo BIOS IDs
+        (N47ET27W). Hardware model identifiers that mix letters and digits are kept, so different
+        devices that share a title shape stay separate: Intel AX211 and BE200 Bluetooth, or
+        Fibocom L830-EB, L850-GL and L860-GL WWAN. Before this, every token containing a digit was
+        dropped, so those collapsed into one component and only the newest was downloaded.
+        Unlike Dell (Get-DcuNameSignature), Lenovo doesn't rename a driver by changing its chipset
+        list between revisions, so model tokens are a stable part of the identity.
+    #>
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return '' }
+    $stopWords = @('and', 'the', 'of', 'for', 'with', 'to', 'plus', 'uwd', 'dch', 'a', 'an', 'driver', 'gen')
+    $versionLike = @(
+        '^v?\d+([._-]\d+)*[a-z]?$',              # 1809, 2.0, 10.0.1, v2, v2.1.3, 2024-05-01
+        '^\d{2}h\d$',                            # 21H2, 24H2
+        '^(w|win|windows)\d+$',                  # W11, Win10, Windows11
+        '^(x64|x86|x86_64|amd64|arm64|aarch64)$',
+        '^\d+-?bit$',                            # 64bit, 64-bit
+        '^\d+(st|nd|rd|th)$',                    # 11th, 12th
+        '^[a-z0-9]{2,4}et\d{2}[a-z]$',           # Lenovo BIOS IDs such as N47ET27W
+        '^kb\d+$'
+    )
+    $core = ($Name -split '\s-\s')[0]
+    $toks = $core -split '[\s/,()]+' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object {
+        $t = $_
+        $t -and ($stopWords -notcontains $t) -and
+            (($t -notmatch '\d') -or (($t -match '[a-z]') -and -not ($versionLike | Where-Object { $t -match $_ })))
+    }
+    return (($toks | Sort-Object -Unique) -join ' ')
 }
 
 function Get-DATLatestStagingName {
@@ -12307,6 +12702,95 @@ function Invoke-DATLatestDriverExtract {
     return $result
 }
 
+function Invoke-DATDellLatestComponent {
+    <#
+    .SYNOPSIS
+        Checks, extracts and records one downloaded Dell DUP, for Invoke-DATDellLatestDriverPackage.
+    .DESCRIPTION
+        A build runs this for each DUP once every download has finished. A Driver Pack Explorer
+        read also runs it as each download lands, so the DUP's drivers can be listed while the rest
+        are still downloading. The parameters are named after that function's variables, so the
+        body reads as it did inline, and the three lists are the caller's own, added to here.
+    #>
+    param (
+        $dup,
+        [string]$dupDir,
+        [string]$stagingDir,
+        [AllowEmptyString()][string]$Model,
+        $dellComponents,
+        $extractedIdentifiers,
+        $nonDriverIdentifiers
+    )
+
+    $dupFile = Join-Path $dupDir $dup.FileName
+
+    # Integrity: verify the catalog hash when available; DUPs are Authenticode-signed as a fallback.
+    if ($dup.Hash -and $dup.HashAlgorithm) {
+        $actual = Get-DATVerificationHash -FilePath $dupFile -Algorithm $dup.HashAlgorithm
+        if ($actual -and ($actual -ieq $dup.Hash)) {
+            Write-DATLogEntry -Value "[Dell] Hash verified ($($dup.HashAlgorithm)): $($dup.FileName)" -Severity 1
+        } elseif ($actual) {
+            Write-DATLogEntry -Value "[Dell] Hash mismatch ($($dup.HashAlgorithm)) for $($dup.FileName) -- expected $($dup.Hash), got $actual. Skipping component." -Severity 3
+            Add-DATDriverDownloadFailure -OEM 'Dell' -Model $Model -Driver "$($dup.Name)" -Reason "Hash mismatch ($($dup.HashAlgorithm)) -- file integrity check failed"
+            Remove-Item $dupFile -Force -ErrorAction SilentlyContinue
+            return
+        }
+    }
+
+    # Extract the driver DUP to raw INF payloads (Dell DUP switches: /s /e=<folder>, /l=<log>).
+    # The DUP's own log lands beside the download rather than inside staging, so it reports the
+    # real reason for a failed extraction without being captured into the WIM (#936).
+    # -SevenZipFallback unpacks the DUP directly when its own extraction helper is blocked --
+    # endpoint protection stopped 11 of 17 DUPs for one model that way, on both passes.
+    $stageName = Get-DATLatestStagingName -FileName $dup.FileName
+    $outDir = Join-Path $stagingDir $stageName
+    $dupLog = Join-Path $dupDir "$stageName.duplog.txt"
+    Remove-Item -LiteralPath $dupLog -Force -ErrorAction SilentlyContinue
+
+    Set-DATDriverPackExplorerStatus -Message "Extracting Dell driver: $($dup.Name)..."
+    $extract = Invoke-DATLatestDriverExtract -OEM 'Dell' -PackagePath $dupFile -Destination $outDir `
+        -ArgumentTemplate '/s /e="{TARGET}" /l="{LOG}"' -LogPath $dupLog -SevenZipFallback
+
+    if ($extract.Classification -eq 'NonDriverPayload') {
+        # An application published under a driver component type. There is nothing to stage and
+        # nothing went wrong, so this is a note rather than a build failure -- and the DUP is
+        # recorded so the fingerprint still reconciles with the selected set (#936).
+        Write-DATLogEntry -Value "[Dell] $($dup.Name) contains no drivers -- $($extract.Reason). Excluded from the driver package." -Severity 2
+        $nonDriverIdentifiers.Add($(if ($dup.Identifier) { "$($dup.Identifier)" } else { "$($dup.FileName)" }))
+        Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
+        return
+    }
+
+    if ($extract.InfCount -eq 0) {
+        # A DUP that stages no driver is a build failure, not a note: dropping it silently
+        # shipped packages missing network and graphics drivers with a success result (#936).
+        Write-DATLogEntry -Value "[Dell] $($dup.FileName) staged no driver files (exit $($extract.ExitCode)) -- $($extract.Reason)" -Severity 3
+        Add-DATDriverDownloadFailure -OEM 'Dell' -Model $Model -Driver "$($dup.Name)" `
+            -Reason "Extraction staged no drivers (exit $($extract.ExitCode)): $($extract.Reason)"
+        Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
+        return
+    }
+
+    if ($extract.FallbackMethod -eq '7Zip') {
+        Write-DATLogEntry -Value "[Dell] $($dup.FileName) was extracted with 7-Zip ($($extract.InfCount) INF file(s)) -- the DUP's own extraction staged nothing, which usually means endpoint protection (EDR/ASR/AppLocker) blocked the helper it runs from C:\ProgramData\dell\drivers" -Severity 2
+    } elseif ($extract.UsedFallback) {
+        Write-DATLogEntry -Value "[Dell] $($dup.FileName) needed a short-path retry to extract ($($extract.InfCount) INF file(s))" -Severity 2
+    }
+
+    $extractedIdentifiers.Add($(if ($dup.Identifier) { "$($dup.Identifier)" } else { "$($dup.FileName)" }))
+    $dellComponents.Add([ordered]@{
+        id          = $dup.Identifier
+        name        = $dup.Name
+        version     = $dup.Version
+        category    = $dup.Category
+        releaseDate = $dup.ReleaseDate
+        criticality = $dup.Criticality
+        type        = 'DRVR'
+    })
+    # Driver Pack Explorer lists this driver now, not when the whole set has extracted
+    Publish-DATDriverPackExplorerRow -Root $stagingDir -Path $outDir -OEM 'Dell' -Label "Dell driver: $($dup.Name)"
+}
+
 function Invoke-DATDellLatestDriverPackage {
     <#
     .SYNOPSIS
@@ -12681,12 +13165,41 @@ function Invoke-DATDellLatestDriverPackage {
     # is above 1, otherwise sequentially. Returns the file names that landed on disk; per-driver
     # download failures are recorded inside the helper.
     $dellDownloadItems = @($selected | ForEach-Object { [pscustomobject]@{ Url = "$DellBaseURL/$($_.Path.TrimStart('/'))"; FileName = $_.FileName; Name = $_.Name } })
+
+    # Each DUP's check, extraction and bookkeeping is Invoke-DATDellLatestComponent. A build runs it
+    # for every DUP once all the downloads are done. A Driver Pack Explorer read also runs it as each
+    # download lands, so that DUP's drivers can be listed while the rest download; the loop below
+    # then skips the DUPs already handled. A build passes no callback, so it is unchanged.
+    $dellComponentArgs = @{
+        dupDir               = $dupDir
+        stagingDir           = $stagingDir
+        Model                = $Model
+        dellComponents       = $dellComponents
+        extractedIdentifiers = $extractedIdentifiers
+        nonDriverIdentifiers = $nonDriverIdentifiers
+    }
+    $dellEarly = @{ ByFile = @{}; Done = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); Args = $dellComponentArgs }
+    $dellOnDownloaded = $null
+    if ($global:DATDriverPackExplorerRun) {
+        foreach ($selectedDup in $selected) { $dellEarly.ByFile["$($selectedDup.FileName)"] = $selectedDup }
+        $dellOnDownloaded = {
+            param ($Item, $State)
+            $landedDup = $State.ByFile["$($Item.FileName)"]
+            if ($null -eq $landedDup -or -not $State.Done.Add("$($landedDup.FileName)")) { return }
+            $componentArgs = $State.Args
+            Invoke-DATDellLatestComponent -dup $landedDup @componentArgs
+        }
+    }
     $downloadedFileNames = Invoke-DATConcurrentDriverDownload -Items $dellDownloadItems -DestinationDirectory $dupDir `
-        -OEM 'Dell' -Model $Model -MaxConcurrency (Get-DATLatestDriverConcurrency)
+        -OEM 'Dell' -Model $Model -MaxConcurrency (Get-DATLatestDriverConcurrency) `
+        -OnDownloaded $dellOnDownloaded -OnDownloadedState $dellEarly
 
     foreach ($dup in $selected) {
         $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-        if ($abortReg.RunningState -eq 'Aborted') { throw "Dell download aborted by user" }
+        if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "Dell download aborted by user" }
+
+        # Already handled as its download landed (Driver Pack Explorer reads only)
+        if ($dellEarly.Done.Contains("$($dup.FileName)")) { continue }
 
         $dupFile = Join-Path $dupDir $dup.FileName
         if ($downloadedFileNames -notcontains $dup.FileName -or -not (Test-Path $dupFile)) {
@@ -12845,6 +13358,86 @@ function Invoke-DATDellLatestDriverPackage {
     return $buildVersion
 }
 
+function Invoke-DATLenovoLatestComponent {
+    <#
+    .SYNOPSIS
+        Checks, extracts and records one downloaded Lenovo package, for
+        Invoke-DATLenovoLatestDriverPackage.
+    .DESCRIPTION
+        The Lenovo twin of Invoke-DATDellLatestComponent: a build runs it for each package once
+        every download has finished, and a Driver Pack Explorer read also runs it as each download
+        lands. The parameters are named after the caller's variables, and the lists are its own.
+    #>
+    param (
+        $pkg,
+        [string]$pkgDlDir,
+        [string]$stagingDir,
+        [AllowEmptyString()][string]$Model,
+        $lnvComponents,
+        $extractedIdentifiers,
+        $nonDriverIdentifiers
+    )
+
+    $pkgFile = Join-Path $pkgDlDir $pkg.FileName
+
+    if ($pkg.Hash) {
+        $actual = Get-DATVerificationHash -FilePath $pkgFile -Algorithm SHA256
+        if ($actual -and ($actual -ieq $pkg.Hash)) {
+            Write-DATLogEntry -Value "[Lenovo] SHA256 verified: $($pkg.FileName)" -Severity 1
+        } elseif ($actual) {
+            Write-DATLogEntry -Value "[Lenovo] Hash mismatch for $($pkg.FileName) -- expected $($pkg.Hash), got $actual. Skipping." -Severity 3
+            Add-DATDriverDownloadFailure -OEM 'Lenovo' -Model $Model -Driver "$($pkg.Title)" -Reason 'Hash mismatch (SHA256) -- file integrity check failed'
+            Remove-Item $pkgFile -Force -ErrorAction SilentlyContinue
+            return
+        }
+    }
+
+    # Extract via the package's own ExtractCommand (Inno Setup: /VERYSILENT /DIR=%PACKAGEPATH% /EXTRACT=YES).
+    $outDir = Join-Path $stagingDir (Get-DATLatestStagingName -FileName $pkg.FileName)
+    # Quote the substituted path -- Lenovo ExtractCommands use an unquoted /DIR=%PACKAGEPATH%,
+    # which Inno Setup truncates at the first space (temp paths like "C:\DAT Testing\..." extract nothing).
+    $extractArgs = ($pkg.ExtractCmd -replace '(?i)^\s*\S+\.exe\s*', '') -replace '"?%PACKAGEPATH%"?', '"{TARGET}"'
+    if ([string]::IsNullOrWhiteSpace($extractArgs)) { $extractArgs = '/VERYSILENT /DIR="{TARGET}" /EXTRACT="YES"' }
+
+    Set-DATDriverPackExplorerStatus -Message "Extracting Lenovo driver: $($pkg.Title)..."
+    $extract = Invoke-DATLatestDriverExtract -OEM 'Lenovo' -PackagePath $pkgFile -Destination $outDir `
+        -ArgumentTemplate $extractArgs
+
+    if ($extract.Classification -eq 'NonDriverPayload') {
+        # An application rather than a driver -- a note, not a failure, and still counted
+        # towards the fingerprint so the model is not rebuilt every run (#936).
+        Write-DATLogEntry -Value "[Lenovo] $($pkg.Title) contains no drivers -- $($extract.Reason). Excluded from the driver package." -Severity 2
+        $nonDriverIdentifiers.Add("$($pkg.Id)|$($pkg.Version)")
+        Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
+        return
+    }
+
+    if ($extract.InfCount -eq 0) {
+        Write-DATLogEntry -Value "[Lenovo] $($pkg.FileName) staged no driver files (exit $($extract.ExitCode)) -- $($extract.Reason)" -Severity 3
+        Add-DATDriverDownloadFailure -OEM 'Lenovo' -Model $Model -Driver "$($pkg.Title)" `
+            -Reason "Extraction staged no drivers (exit $($extract.ExitCode)): $($extract.Reason)"
+        Remove-Item -LiteralPath $outDir -Recurse -Force -ErrorAction SilentlyContinue
+        return
+    }
+
+    if ($extract.UsedFallback) {
+        Write-DATLogEntry -Value "[Lenovo] $($pkg.FileName) needed a short-path retry to extract ($($extract.InfCount) INF file(s))" -Severity 2
+    }
+
+    $extractedIdentifiers.Add("$($pkg.Id)|$($pkg.Version)")
+    $lnvComponents.Add([ordered]@{
+        id          = $pkg.Id
+        name        = $pkg.Title
+        version     = $pkg.Version
+        category    = $pkg.Category
+        releaseDate = $pkg.ReleaseDate
+        criticality = $pkg.Severity
+        type        = 'DRVR'
+    })
+    # Driver Pack Explorer lists this driver now, not when the whole set has extracted
+    Publish-DATDriverPackExplorerRow -Root $stagingDir -Path $outDir -OEM 'Lenovo' -Label "Lenovo driver: $($pkg.Title)"
+}
+
 function Invoke-DATLenovoLatestDriverPackage {
     <#
     .SYNOPSIS
@@ -12889,14 +13482,7 @@ function Invoke-DATLenovoLatestDriverPackage {
     Write-DATLogEntry -Value "[Lenovo] Latest Drivers mode (Model-XML catalog) for $Model (MT: $SystemSKU, $WindowsVersion $WindowsBuild $Architecture)" -Severity 1
 
     # -- Nested helpers --
-    $sigStopWords = @('and', 'the', 'of', 'for', 'with', 'to', 'plus', 'uwd', 'dch', 'a', 'an', 'driver', 'gen')
-    function Get-LnvSignature { param([string]$Name)
-        if ([string]::IsNullOrWhiteSpace($Name)) { return '' }
-        $core = ($Name -split '\s-\s')[0]
-        $toks = $core -split '[\s/,()]+' | ForEach-Object { $_.Trim().ToLowerInvariant() } |
-            Where-Object { $_ -and ($_ -notmatch '\d') -and ($sigStopWords -notcontains $_) }
-        return (($toks | Sort-Object -Unique) -join ' ')
-    }
+    # The collapse signature is the module-scope Get-DATLenovoNameSignature.
     function ConvertTo-LnvVersion { param([string]$Version)
         $v = $null
         if ([version]::TryParse((($Version -replace '[^0-9.]', ' ').Trim() -split '\s+')[0], [ref]$v)) { return $v }
@@ -13039,7 +13625,7 @@ function Invoke-DATLenovoLatestDriverPackage {
         $applicable.Add([PSCustomObject]@{
             Category    = $category
             Title       = $title
-            Signature   = "$category|$(Get-LnvSignature -Name $title)"
+            Signature   = "$category|$(Get-DATLenovoNameSignature -Name $title)"
             Version     = $version
             VersionSort = (ConvertTo-LnvVersion -Version $version)
             Severity    = $severity
@@ -13108,12 +13694,39 @@ function Invoke-DATLenovoLatestDriverPackage {
     # Downloads setting is above 1, otherwise sequentially. Returns the file names that landed on
     # disk; per-driver download failures are recorded inside the helper.
     $lnvDownloadItems = @($selected | ForEach-Object { [pscustomobject]@{ Url = $_.DownloadUrl; FileName = $_.FileName; Name = $_.Title } })
+
+    # Each package's check, extraction and bookkeeping is Invoke-DATLenovoLatestComponent -- see the
+    # Dell path for why a Driver Pack Explorer read also runs it as each download lands.
+    $lnvComponentArgs = @{
+        pkgDlDir             = $pkgDlDir
+        stagingDir           = $stagingDir
+        Model                = $Model
+        lnvComponents        = $lnvComponents
+        extractedIdentifiers = $extractedIdentifiers
+        nonDriverIdentifiers = $nonDriverIdentifiers
+    }
+    $lnvEarly = @{ ByFile = @{}; Done = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); Args = $lnvComponentArgs }
+    $lnvOnDownloaded = $null
+    if ($global:DATDriverPackExplorerRun) {
+        foreach ($selectedPkg in $selected) { $lnvEarly.ByFile["$($selectedPkg.FileName)"] = $selectedPkg }
+        $lnvOnDownloaded = {
+            param ($Item, $State)
+            $landedPkg = $State.ByFile["$($Item.FileName)"]
+            if ($null -eq $landedPkg -or -not $State.Done.Add("$($landedPkg.FileName)")) { return }
+            $componentArgs = $State.Args
+            Invoke-DATLenovoLatestComponent -pkg $landedPkg @componentArgs
+        }
+    }
     $downloadedFileNames = Invoke-DATConcurrentDriverDownload -Items $lnvDownloadItems -DestinationDirectory $pkgDlDir `
-        -OEM 'Lenovo' -Model $Model -MaxConcurrency (Get-DATLatestDriverConcurrency)
+        -OEM 'Lenovo' -Model $Model -MaxConcurrency (Get-DATLatestDriverConcurrency) `
+        -OnDownloaded $lnvOnDownloaded -OnDownloadedState $lnvEarly
 
     foreach ($pkg in $selected) {
         $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-        if ($abortReg.RunningState -eq 'Aborted') { throw "Lenovo download aborted by user" }
+        if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "Lenovo download aborted by user" }
+
+        # Already handled as its download landed (Driver Pack Explorer reads only)
+        if ($lnvEarly.Done.Contains("$($pkg.FileName)")) { continue }
 
         $pkgFile = Join-Path $pkgDlDir $pkg.FileName
         if ($downloadedFileNames -notcontains $pkg.FileName -or -not (Test-Path $pkgFile)) {
@@ -13367,6 +13980,47 @@ function Invoke-DATFujitsuDownload {
         -OverrideFileName (Split-Path -Path $OutFile -Leaf)
 }
 
+function Test-DATReferenceCatalogSource {
+    <#
+    .SYNOPSIS
+        Returns $true for a DAT API catalog row whose OEM publishes no SCCM driver pack for it.
+    .DESCRIPTION
+        The DAT API lists two kinds of these "reference" rows, each only on request:
+          HPReference      HP supports the model on a Windows 11 release but has no driver pack for
+                           it. It is built from HP's SoftPaq list for that release.
+          LenovoReference  a ThinkCentre neo model that Lenovo leaves out of catalogv2.xml (#994).
+                           It is built from Lenovo's per-machine-type list, {MT}_win11.xml.
+        HP pack rows carry Source HPDriverPack and Lenovo pack rows carry none.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param (
+        [AllowEmptyString()][string]$OEM,
+        [AllowEmptyString()][string]$Source
+    )
+    return (($OEM -eq 'HP' -and $Source -eq 'HPReference') -or ($OEM -eq 'Lenovo' -and $Source -eq 'LenovoReference'))
+}
+
+function Resolve-DATDriverBuildType {
+    <#
+    .SYNOPSIS
+        Returns the driver build type for one model: SoftPaqs (Latest Drivers) for a reference row,
+        otherwise the build type chosen in Common Settings.
+    .DESCRIPTION
+        A reference row (see Test-DATReferenceCatalogSource) has no SCCM driver pack, so the pack
+        lookup always fails for it. It is built in Latest Drivers mode whatever the build type.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param (
+        [AllowEmptyString()][string]$OEM,
+        [AllowEmptyString()][string]$CatalogSource,
+        [AllowEmptyString()][string]$BuildType
+    )
+    if (Test-DATReferenceCatalogSource -OEM $OEM -Source $CatalogSource) { return 'SoftPaqs' }
+    return $BuildType
+}
+
 function Invoke-DATOEMDownloadModule {
     [CmdletBinding()]
     param (
@@ -13388,7 +14042,11 @@ function Invoke-DATOEMDownloadModule {
         [switch]$ForceRebuild,
         [string[]]$ExistingPackageIds = @(),
         [switch]$VerifyRemoteExistence,
-        [bool]$ExtractDownloadOnlyContent = $true
+        [bool]$ExtractDownloadOnlyContent = $true,
+        # Source of the DAT API catalog row the model was listed from. A reference row (HPReference,
+        # LenovoReference) is built in Latest Drivers mode whatever the build type -- see
+        # Resolve-DATDriverBuildType. Empty, or a pack row's Source, changes nothing.
+        [AllowEmptyString()][string]$CatalogSource = ''
     )
 
     [Net.ServicePointManager]::SecurityProtocol = (
@@ -13585,6 +14243,10 @@ function Invoke-DATOEMDownloadModule {
             # Check user preference for HP driver source: DriverPack (single SCCM pack) or SoftPaqs (individual drivers)
             $HPDriverPackSource = (Get-ItemProperty -Path $global:RegPath -Name 'HPDriverPackSource' -ErrorAction SilentlyContinue).HPDriverPackSource
             if ([string]::IsNullOrEmpty($HPDriverPackSource)) { $HPDriverPackSource = 'DriverPack' }
+            if (Test-DATReferenceCatalogSource -OEM 'HP' -Source $CatalogSource) {
+                Write-DATLogEntry -Value "[HP] HP publishes no driver pack for $Model on $WindowsVersion $WindowsBuild (catalog source HPReference) -- building it from SoftPaqs whatever the build type" -Severity 1
+            }
+            $HPDriverPackSource = Resolve-DATDriverBuildType -OEM 'HP' -CatalogSource $CatalogSource -BuildType $HPDriverPackSource
             Write-DATLogEntry -Value "[HP] Driver pack source mode: $HPDriverPackSource" -Severity 1
 
             if ($HPDriverPackSource -eq 'DriverPack') {
@@ -13954,10 +14616,148 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
             Set-DATRegistryValue -Name "DownloadBytes" -Value "0" -Type String
             Set-DATRegistryValue -Name "BytesTransferred" -Value "0" -Type String
 
+            # OS identifier for INF path lookup
+            $OsId = if ($HPOS -eq 'Win11') { 'W11' } else { 'WT64' }
+            $fullInfPathName = "$($OsId)_$($WindowsBuild.ToUpper())_INFPath"
+            $fallbackInfPathName = "$($OsId)_INFPath"
+
+            # Rich per-SoftPaq detail for the WIM manifest (name/version/category/date).
+            $hpComponents = New-Object System.Collections.Generic.List[object]
+            # Counters and the SoftPaqs already extracted, shared by the extraction loop (Step 3)
+            # and a Driver Pack Explorer read, which extracts each SoftPaq as soon as it lands
+            $hpExtract = @{
+                Extracted = 0
+                Skipped   = 0
+                Total     = $totalSoftPaqs
+                Done      = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+
+            # Extracts one SoftPaq and copies the drivers its metadata names into staging. Step 3
+            # runs it for each SoftPaq; a Driver Pack Explorer read also runs it, through
+            # $extractSoftPaqEarly, as each download lands. Run with & from this function only, so
+            # the variables it reads are this function's.
+            $extractSoftPaq = {
+                param ($spId)
+
+                $spFile = Join-Path $HPTempDirectory "SP$spId.exe"
+                $spExtractDir = Join-Path $HPExtractDir "$spId"
+                $spStagingDir = Join-Path $HPStagingDir "$spId"
+
+                $hpExtract.Extracted++
+                Set-DATRegistryValue -Name "RunningMessage" -Value "Extracting SoftPaq SP$spId ($($hpExtract.Extracted) of $($hpExtract.Total))..." -Type String
+                Set-DATRegistryValue -Name "BytesTransferred" -Value "$($hpExtract.Extracted)" -Type String
+                Set-DATRegistryValue -Name "DownloadBytes" -Value "$($hpExtract.Total)" -Type String
+
+                if (-not (Test-Path $spFile)) {
+                    Write-DATLogEntry -Value "[HP] SP$spId.exe not found -- skipping" -Severity 2
+                    $hpExtract.Skipped++
+                    return
+                }
+
+                # Extract SoftPaq silently (timeout after 5 minutes to avoid hangs)
+                Write-DATLogEntry -Value "[HP] Extracting SP$spId..." -Severity 1
+                if (-not (Test-Path $spExtractDir)) { New-Item -Path $spExtractDir -ItemType Directory -Force | Out-Null }
+                try {
+                    $extractProc = Start-Process -FilePath $spFile -ArgumentList "-e", "-f `"$spExtractDir`"", "-s" `
+                        -WindowStyle Hidden -PassThru
+                    if (-not $extractProc.WaitForExit(300000)) {
+                        try { $extractProc.Kill() } catch {}
+                        Write-DATLogEntry -Value "[HP] SP$spId extraction timed out after 5 minutes -- skipping" -Severity 3
+                        $hpExtract.Skipped++
+                        return
+                    }
+                    if ($extractProc.ExitCode -ne 0) {
+                        Write-DATLogEntry -Value "[HP] SP$spId extraction exited with code $($extractProc.ExitCode)" -Severity 2
+                    }
+                } catch {
+                    Write-DATLogEntry -Value "[HP] SP$spId extraction failed: $($_.Exception.Message)" -Severity 3
+                    $hpExtract.Skipped++
+                    return
+                }
+
+                # Get metadata for INF path mapping
+                try {
+                    $metadata = Get-HPSoftpaqMetadata -Number $spId -MaxRetries 3
+                } catch {
+                    Write-DATLogEntry -Value "[HP] SP$spId metadata lookup failed: $($_.Exception.Message) -- copying all extracted content" -Severity 2
+                    $hpComponents.Add([ordered]@{
+                        id          = "SP$spId"
+                        name        = if ($spNameMap.ContainsKey($spId)) { $spNameMap[$spId] } else { "SoftPaq $spId" }
+                        version     = $null
+                        category    = $null
+                        releaseDate = $null
+                        type        = 'SoftPaq'
+                    })
+                    # Fallback: copy everything
+                    if (-not (Test-Path $spStagingDir)) { New-Item -Path $spStagingDir -ItemType Directory -Force | Out-Null }
+                    Copy-Item "$spExtractDir\*" $spStagingDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Publish-DATDriverPackExplorerRow -Root $HPStagingDir -Path $spStagingDir -OEM 'HP' -Components @($hpComponents[$hpComponents.Count - 1]) -Label "SoftPaq SP$spId"
+                    return
+                }
+
+                $hpComponents.Add([ordered]@{
+                    id          = "SP$spId"
+                    name        = if ($spNameMap.ContainsKey($spId)) { $spNameMap[$spId] } else { Get-DATHPMetaValue -Meta $metadata -Keys @('US', 'Title') }
+                    version     = Get-DATHPMetaValue -Meta $metadata -Keys @('Version')
+                    category    = Get-DATHPMetaValue -Meta $metadata -Keys @('Category')
+                    releaseDate = Get-DATHPMetaValue -Meta $metadata -Keys @('DateReleased', 'ReleaseDate', 'Date')
+                    type        = 'SoftPaq'
+                })
+
+                if ($metadata.ContainsKey('Devices_INFPath')) {
+                    # Determine which INF path key to use
+                    $infPathName = if ($metadata.Devices_INFPath.ContainsKey($fullInfPathName)) {
+                        $fullInfPathName
+                    } elseif ($metadata.Devices_INFPath.ContainsKey($fallbackInfPathName)) {
+                        $fallbackInfPathName
+                    } else { $null }
+
+                    if ($infPathName) {
+                        $infPaths = @($metadata.Devices_INFPath[$infPathName])
+                        if (-not (Test-Path $spStagingDir)) { New-Item -Path $spStagingDir -ItemType Directory -Force | Out-Null }
+                        foreach ($infPath in $infPaths) {
+                            $infPath = $infPath.TrimStart('.\')
+                            $absoluteInfPath = Join-Path $spExtractDir $infPath
+                            if (Test-Path $absoluteInfPath) {
+                                Write-DATLogEntry -Value "[HP] SP$spId copying INF path: $infPath" -Severity 1
+                                Copy-Item $absoluteInfPath $spStagingDir -Recurse -Force -ErrorAction SilentlyContinue
+                            } else {
+                                Write-DATLogEntry -Value "[HP] SP$spId INF path not found: $absoluteInfPath" -Severity 2
+                            }
+                        }
+                        # Driver Pack Explorer lists this SoftPaq now, not when every SoftPaq has extracted
+                        Publish-DATDriverPackExplorerRow -Root $HPStagingDir -Path $spStagingDir -OEM 'HP' -Components @($hpComponents[$hpComponents.Count - 1]) -Label "SoftPaq SP$spId"
+                    } else {
+                        Write-DATLogEntry -Value "[HP] SP$spId missing INF path key ($fullInfPathName / $fallbackInfPathName) -- skipping" -Severity 2
+                        $hpExtract.Skipped++
+                    }
+                } else {
+                    Write-DATLogEntry -Value "[HP] SP$spId is not DPB compliant (no Devices_INFPath) -- skipping" -Severity 2
+                    $hpExtract.Skipped++
+                }
+            }
+
+            # Driver Pack Explorer reads only: a SoftPaq that has landed is extracted and listed
+            # straight away. It gets the signature check Step 2b gives every SoftPaq before it runs,
+            # so nothing unsigned is ever run; one that fails stops the read, as it fails a build.
+            $extractSoftPaqEarly = {
+                param ($spId)
+
+                if (-not $hpExtract.Done.Add("$spId")) { return }
+                $earlyFile = Join-Path $HPTempDirectory "SP$spId.exe"
+                if (-not (Test-Path -LiteralPath $earlyFile)) { return }
+                if (-not (Test-DATFileSignature -FilePath $earlyFile -AllowedPublishers $script:DATHPSoftPaqPublishers -Context "HP SoftPaq SP$spId")) {
+                    Remove-Item -LiteralPath $earlyFile -Force -ErrorAction SilentlyContinue
+                    Write-DATLogEntry -Value "[HP] Refusing to run SP$spId, which is not signed by HP. It was deleted without being run; the next read downloads it again." -Severity 3
+                    throw "HP SoftPaq signature check failed for $Model -- SP$spId not signed by HP"
+                }
+                & $extractSoftPaq $spId
+            }
+
             # ── Step 2: Download SoftPaqs in parallel (separate processes) ────────
             # Check for abort before starting downloads
             $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-            if ($abortReg.RunningState -eq 'Aborted') { throw "HP download aborted by user" }
+            if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "HP download aborted by user" }
 
             Write-DATLogEntry -Value "[HP] Downloading $totalSoftPaqs SoftPaqs ($HPConcurrentDownloads concurrent processes)..." -Severity 1
             Set-DATRegistryValue -Name "RunningMessage" -Value "Downloading $totalSoftPaqs HP SoftPaqs..." -Type String
@@ -13981,6 +14781,15 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
             $failedDownloads = @()
             $activeProcs = @{}  # spId -> Process object
             $tempScripts = @{}  # spId -> temp .ps1 path
+            # SoftPaqs waiting for $extractSoftPaqEarly (Driver Pack Explorer reads only). Cached
+            # ones are there already, so they are read while the rest download.
+            # ::new() and .ToArray(): see $landedItems in Invoke-DATConcurrentDriverDownload
+            $hpEarlyPending = [System.Collections.Generic.List[string]]::new()
+            if ($global:DATDriverPackExplorerRun) {
+                foreach ($spId in $SoftPaqIDs) {
+                    if (Test-Path (Join-Path $HPTempDirectory "SP$spId.exe")) { $hpEarlyPending.Add("$spId") }
+                }
+            }
 
             # Resolve powershell executable path
             $pwshExe = if ($PSVersionTable.PSVersion.Major -ge 7) {
@@ -13993,7 +14802,7 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
                 while ($downloadQueue.Count -gt 0 -or $activeProcs.Count -gt 0) {
                     # Check for abort
                     $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                    if ($abortReg.RunningState -eq 'Aborted') {
+                    if (Test-DATBuildAbortRequested -State $abortReg.RunningState) {
                         Write-DATLogEntry -Value "[HP] Abort detected -- killing download processes" -Severity 2
                         throw "HP download aborted by user"
                     }
@@ -14017,6 +14826,10 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
                         Write-DATLogEntry -Value "[HP] Started SP$spId download (PID $($proc.Id))" -Severity 1
                     }
 
+                    # SoftPaqs that have landed, now that the free slots are downloading again
+                    foreach ($earlyId in $hpEarlyPending.ToArray()) { & $extractSoftPaqEarly $earlyId }
+                    $hpEarlyPending.Clear()
+
                     # Check for completed processes
                     $finishedIds = @($activeProcs.Keys | Where-Object { $activeProcs[$_].HasExited })
                     foreach ($spId in $finishedIds) {
@@ -14031,6 +14844,7 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
                         if ($proc.ExitCode -eq 0 -and (Test-Path $savePath)) {
                             $completedDownloads++
                             Write-DATLogEntry -Value "[HP] SP$spId download completed (PID $($proc.Id))" -Severity 1
+                            if ($global:DATDriverPackExplorerRun) { $hpEarlyPending.Add("$spId") }
                         } else {
                             $failedDownloads += $spId
                             Write-DATLogEntry -Value "[HP] SP$spId download failed (exit code $($proc.ExitCode), PID $($proc.Id))" -Severity 3
@@ -14063,6 +14877,9 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
 
                     Start-Sleep -Seconds 2
                 }
+                # The last SoftPaqs to land, or every cached one when nothing needed downloading
+                foreach ($earlyId in $hpEarlyPending.ToArray()) { & $extractSoftPaqEarly $earlyId }
+                $hpEarlyPending.Clear()
             } finally {
                 # Kill all active download processes on abort or error
                 foreach ($spId in @($activeProcs.Keys)) {
@@ -14094,7 +14911,7 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
                 $retryFailed = @()
                 foreach ($spId in $failedDownloads) {
                     $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                    if ($abortReg.RunningState -eq 'Aborted') { throw "HP download aborted by user" }
+                    if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "HP download aborted by user" }
 
                     $savePath = Join-Path $HPTempDirectory "SP$spId.exe"
                     # Remove any partial file from the first attempt
@@ -14150,126 +14967,29 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
 
             # ── Step 3: Extract and copy INF-targeted drivers ─────────────────────
             $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-            if ($abortReg.RunningState -eq 'Aborted') { throw "HP download aborted by user" }
+            if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "HP download aborted by user" }
 
             Set-DATRegistryValue -Name "RunningMode" -Value "Extracting" -Type String
             Write-DATLogEntry -Value "[HP] Extracting $($successfulIDs.Count) SoftPaqs and copying drivers..." -Severity 1
 
-            # OS identifier for INF path lookup
-            $OsId = if ($HPOS -eq 'Win11') { 'W11' } else { 'WT64' }
-            $fullInfPathName = "$($OsId)_$($WindowsBuild.ToUpper())_INFPath"
-            $fallbackInfPathName = "$($OsId)_INFPath"
+            # The INF path keys were worked out before the downloads, for a Driver Pack Explorer read
             Write-DATLogEntry -Value "[HP] INF path keys: primary=$fullInfPathName, fallback=$fallbackInfPathName" -Severity 1
 
-            $extractedCount = 0
-            $skippedCount = 0
-            # Rich per-SoftPaq detail for the WIM manifest (name/version/category/date).
-            $hpComponents = New-Object System.Collections.Generic.List[object]
-
+            $hpExtract.Total = $successfulIDs.Count
             foreach ($spId in $successfulIDs) {
                 $abortReg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
-                if ($abortReg.RunningState -eq 'Aborted') { throw "HP download aborted by user" }
+                if (Test-DATBuildAbortRequested -State $abortReg.RunningState) { throw "HP download aborted by user" }
 
-                $spFile = Join-Path $HPTempDirectory "SP$spId.exe"
-                $spExtractDir = Join-Path $HPExtractDir "$spId"
-                $spStagingDir = Join-Path $HPStagingDir "$spId"
-
-                $extractedCount++
-                Set-DATRegistryValue -Name "RunningMessage" -Value "Extracting SoftPaq SP$spId ($extractedCount of $($successfulIDs.Count))..." -Type String
-                Set-DATRegistryValue -Name "BytesTransferred" -Value "$extractedCount" -Type String
-                Set-DATRegistryValue -Name "DownloadBytes" -Value "$($successfulIDs.Count)" -Type String
-
-                if (-not (Test-Path $spFile)) {
-                    Write-DATLogEntry -Value "[HP] SP$spId.exe not found -- skipping" -Severity 2
-                    $skippedCount++
-                    continue
-                }
-
-                # Extract SoftPaq silently (timeout after 5 minutes to avoid hangs)
-                Write-DATLogEntry -Value "[HP] Extracting SP$spId..." -Severity 1
-                if (-not (Test-Path $spExtractDir)) { New-Item -Path $spExtractDir -ItemType Directory -Force | Out-Null }
-                try {
-                    $extractProc = Start-Process -FilePath $spFile -ArgumentList "-e", "-f `"$spExtractDir`"", "-s" `
-                        -WindowStyle Hidden -PassThru
-                    if (-not $extractProc.WaitForExit(300000)) {
-                        try { $extractProc.Kill() } catch {}
-                        Write-DATLogEntry -Value "[HP] SP$spId extraction timed out after 5 minutes -- skipping" -Severity 3
-                        $skippedCount++
-                        continue
-                    }
-                    if ($extractProc.ExitCode -ne 0) {
-                        Write-DATLogEntry -Value "[HP] SP$spId extraction exited with code $($extractProc.ExitCode)" -Severity 2
-                    }
-                } catch {
-                    Write-DATLogEntry -Value "[HP] SP$spId extraction failed: $($_.Exception.Message)" -Severity 3
-                    $skippedCount++
-                    continue
-                }
-
-                # Get metadata for INF path mapping
-                try {
-                    $metadata = Get-HPSoftpaqMetadata -Number $spId -MaxRetries 3
-                } catch {
-                    Write-DATLogEntry -Value "[HP] SP$spId metadata lookup failed: $($_.Exception.Message) -- copying all extracted content" -Severity 2
-                    $hpComponents.Add([ordered]@{
-                        id          = "SP$spId"
-                        name        = if ($spNameMap.ContainsKey($spId)) { $spNameMap[$spId] } else { "SoftPaq $spId" }
-                        version     = $null
-                        category    = $null
-                        releaseDate = $null
-                        type        = 'SoftPaq'
-                    })
-                    # Fallback: copy everything
-                    if (-not (Test-Path $spStagingDir)) { New-Item -Path $spStagingDir -ItemType Directory -Force | Out-Null }
-                    Copy-Item "$spExtractDir\*" $spStagingDir -Recurse -Force -ErrorAction SilentlyContinue
-                    continue
-                }
-
-                $hpComponents.Add([ordered]@{
-                    id          = "SP$spId"
-                    name        = if ($spNameMap.ContainsKey($spId)) { $spNameMap[$spId] } else { Get-DATHPMetaValue -Meta $metadata -Keys @('US', 'Title') }
-                    version     = Get-DATHPMetaValue -Meta $metadata -Keys @('Version')
-                    category    = Get-DATHPMetaValue -Meta $metadata -Keys @('Category')
-                    releaseDate = Get-DATHPMetaValue -Meta $metadata -Keys @('DateReleased', 'ReleaseDate', 'Date')
-                    type        = 'SoftPaq'
-                })
-
-                if ($metadata.ContainsKey('Devices_INFPath')) {
-                    # Determine which INF path key to use
-                    $infPathName = if ($metadata.Devices_INFPath.ContainsKey($fullInfPathName)) {
-                        $fullInfPathName
-                    } elseif ($metadata.Devices_INFPath.ContainsKey($fallbackInfPathName)) {
-                        $fallbackInfPathName
-                    } else { $null }
-
-                    if ($infPathName) {
-                        $infPaths = @($metadata.Devices_INFPath[$infPathName])
-                        if (-not (Test-Path $spStagingDir)) { New-Item -Path $spStagingDir -ItemType Directory -Force | Out-Null }
-                        foreach ($infPath in $infPaths) {
-                            $infPath = $infPath.TrimStart('.\')
-                            $absoluteInfPath = Join-Path $spExtractDir $infPath
-                            if (Test-Path $absoluteInfPath) {
-                                Write-DATLogEntry -Value "[HP] SP$spId copying INF path: $infPath" -Severity 1
-                                Copy-Item $absoluteInfPath $spStagingDir -Recurse -Force -ErrorAction SilentlyContinue
-                            } else {
-                                Write-DATLogEntry -Value "[HP] SP$spId INF path not found: $absoluteInfPath" -Severity 2
-                            }
-                        }
-                    } else {
-                        Write-DATLogEntry -Value "[HP] SP$spId missing INF path key ($fullInfPathName / $fallbackInfPathName) -- skipping" -Severity 2
-                        $skippedCount++
-                    }
-                } else {
-                    Write-DATLogEntry -Value "[HP] SP$spId is not DPB compliant (no Devices_INFPath) -- skipping" -Severity 2
-                    $skippedCount++
-                }
+                # Already extracted as its download landed (Driver Pack Explorer reads only)
+                if (-not $hpExtract.Done.Add("$spId")) { continue }
+                & $extractSoftPaq $spId
             }
 
             # Clean up extracted temp files (keep staging)
             Remove-Item -Path "$HPExtractDir\*" -Recurse -Force -ErrorAction SilentlyContinue
 
             $stagedFiles = (Get-ChildItem -Path $HPStagingDir -Recurse -File -ErrorAction SilentlyContinue).Count
-            Write-DATLogEntry -Value "[HP] Extraction complete: $stagedFiles driver files staged, $skippedCount SoftPaqs skipped" -Severity 1
+            Write-DATLogEntry -Value "[HP] Extraction complete: $stagedFiles driver files staged, $($hpExtract.Skipped) SoftPaqs skipped" -Severity 1
 
             if ($stagedFiles -eq 0) {
                 throw "No driver files were extracted from HP SoftPaqs for $Model"
@@ -14331,6 +15051,10 @@ New-HPDriverPack -Platform "$PlatformID" -Os "$HPOS" -OSVer "$WindowsBuild" -For
             # Latest Drivers (Model-XML catalog) mode: resolve, download, extract and package the
             # newest individual driver packages, then return -- bypassing the SCCM pack resolution.
             $LenovoBuildType = (Get-ItemProperty -Path $global:RegPath -Name 'HPDriverPackSource' -ErrorAction SilentlyContinue).HPDriverPackSource
+            if (Test-DATReferenceCatalogSource -OEM 'Lenovo' -Source $CatalogSource) {
+                Write-DATLogEntry -Value "[Lenovo] $Model is not in catalogv2.xml (catalog source LenovoReference) -- building it from Lenovo's driver list whatever the build type" -Severity 1
+            }
+            $LenovoBuildType = Resolve-DATDriverBuildType -OEM 'Lenovo' -CatalogSource $CatalogSource -BuildType $LenovoBuildType
             if ($LenovoBuildType -eq 'SoftPaqs') {
                 return (Invoke-DATLenovoLatestDriverPackage -Model $Model -SystemSKU $SystemSKU `
                     -WindowsVersion $WindowsVersion -WindowsBuild $WindowsBuild -Architecture $Architecture `
@@ -18132,7 +18856,9 @@ function Resolve-DATToastTheme {
         original toast look), and Custom with an invalid colour falls back to Dark with a warning
         rather than failing the build. System embeds both presets; the toast picks one per user.
 
-        Returns Mode, Palettes (name -> palette) and Warnings.
+        Returns Mode, Palettes (name -> palette), DarkPalettes and Warnings. DarkPalettes names the
+        palettes with a dark background (white text reads better on it than black), which is when
+        the dark theme branding image is shown.
     #>
     [CmdletBinding()]
     param ([AllowEmptyString()][string]$ToastThemeJson)
@@ -18168,7 +18894,12 @@ function Resolve-DATToastTheme {
         }
         default { $palettes[$mode] = Get-DATToastPalette -Mode $mode }
     }
-    return [pscustomobject]@{ Mode = $mode; Palettes = $palettes; Warnings = $warnings.ToArray() }
+    $darkPalettes = @(foreach ($name in $palettes.Keys) {
+        $background = $palettes[$name].Background
+        if ((Get-DATColorContrastRatio -Foreground '#FFFFFF' -Background $background) -gt
+            (Get-DATColorContrastRatio -Foreground '#000000' -Background $background)) { $name }
+    })
+    return [pscustomobject]@{ Mode = $mode; Palettes = $palettes; DarkPalettes = $darkPalettes; Warnings = $warnings.ToArray() }
 }
 
 function Set-DATToastThemeForBuild {
@@ -18242,6 +18973,10 @@ function Get-DATToastThemeScriptBlock {
         $lines.Add("    $name = @{ $($pairs -join '; ') }")
     }
     $lines.Add('}')
+    # Palettes with a dark background (Resolve-DATToastTheme); the branding banner uses the dark
+    # theme image, when one is set, on these
+    $darkNames = @($Theme.DarkPalettes | Where-Object { "$_" -match '^\w+$' } | ForEach-Object { "'$_'" })
+    $lines.Add("`$DATToastDarkPalettes = @($($darkNames -join ', '))")
     $lines.Add(@'
 $DATToastThemeName = $DATToastThemeMode
 if ($DATToastThemeMode -eq 'System') {
@@ -18255,6 +18990,7 @@ if ($DATToastThemeMode -eq 'System') {
     }
 }
 if (-not $DATToastPalettes.ContainsKey($DATToastThemeName)) { $DATToastThemeName = @($DATToastPalettes.Keys)[0] }
+$DATToastIsDark = $DATToastDarkPalettes -contains $DATToastThemeName
 $tp = $DATToastPalettes[$DATToastThemeName]
 # Flattened to $tp<Slot> variables -- the toast XAML below expands these
 foreach ($tpSlot in @($tp.Keys)) { Set-Variable -Name "tp$tpSlot" -Value $tp[$tpSlot] }
@@ -18264,6 +19000,39 @@ $tpStatusIconBackground = $tp["$($DATToastStatusKind)IconBackground"]
 Write-ToastLog "[Theme] Mode: $DATToastThemeMode -- using the $DATToastThemeName palette"
 '@)
     return ($lines -join "`n")
+}
+
+function Get-DATToastDarkBannerScript {
+    <#
+    .SYNOPSIS
+        The generated toast script's lines that swap the branding banner for the dark theme image.
+    .DESCRIPTION
+        Toast scripts embed the banner as Base64 ($logoBase64) and write it to ProgramData just
+        before the toast is shown. When a dark theme image is set (issue #1000) it is embedded as
+        well, and these lines put it in $logoBase64 when the palette picked on the device is dark
+        ($DATToastIsDark, set by the theme section). The lines end with a newline and the caller
+        places them directly before the next line, so with no dark image set ('' returned) the
+        generated script is unchanged.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param ([AllowEmptyString()][string]$DarkImagePath)
+
+    if ([string]::IsNullOrWhiteSpace($DarkImagePath)) { return '' }
+    if (-not (Test-Path -LiteralPath $DarkImagePath -PathType Leaf)) {
+        Write-DATLogEntry -Value "[Toast] Dark theme branding image not found at '$DarkImagePath' -- dark notifications use the standard banner" -Severity 2
+        return ''
+    }
+    $darkBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($DarkImagePath))
+    $block = @"
+# --- Branding: dark theme banner ---
+`$logoBase64Dark = '$darkBase64'
+if (`$DATToastIsDark -and -not [string]::IsNullOrEmpty(`$logoBase64Dark)) {
+    `$logoBase64 = `$logoBase64Dark
+    Write-ToastLog "[Branding] The `$DATToastThemeName palette is dark -- using the dark theme banner"
+}
+"@
+    return $block + "`n"
 }
 #endregion Toast Theme
 
@@ -18287,6 +19056,8 @@ function New-DATIntuneToastScript {
         [ValidateSet('Drivers','BIOS','Success','SuccessRestart','BIOSSuccess','Issues','BIOSIssues','BIOSFinalNotice')][string]$UpdateType = 'Drivers',
         [string]$BrandingPath = '',
         [string]$CustomBrandingImagePath = '',
+        # Banner shown instead when the toast uses a dark palette (Get-DATToastDarkBannerScript)
+        [string]$CustomBrandingDarkImagePath = '',
         [string]$CustomToastTitle = '',
         [string]$CustomToastBody = '',
         [string]$CustomToastGreeting = '',
@@ -18396,6 +19167,8 @@ function New-DATIntuneToastScript {
     $scriptContent = @"
 <#
     Driver Automation Tool - Toast Notification Script
+    Required Notice: Copyright (c) Maurice Daly. All rights reserved.
+    License: PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
     Update Type : $UpdateType
     Version     : $scriptVersion
     Built       : $buildTimestamp
@@ -18642,9 +19415,10 @@ try {
             }
             $bannerLogoBase64 = if ($bannerLogoPath -and (Test-Path $bannerLogoPath)) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($bannerLogoPath)) } else { '' }
             if (-not [string]::IsNullOrEmpty($bannerLogoBase64)) {
+                $statusDarkBannerScript = Get-DATToastDarkBannerScript -DarkImagePath $CustomBrandingDarkImagePath
                 $statusImageDropBlock = @"
 `$logoBase64 = '$bannerLogoBase64'
-try {
+${statusDarkBannerScript}try {
     if (-not [string]::IsNullOrEmpty(`$logoBase64)) {
         `$imgBytes = [Convert]::FromBase64String(`$logoBase64)
         `$imgDir = Join-Path `$env:ProgramData "DriverAutomationTool"
@@ -18819,10 +19593,14 @@ try { Stop-Transcript } catch {}
         } else {
             $logoBase64 = ""
         }
+        $darkBannerScript = Get-DATToastDarkBannerScript -DarkImagePath $CustomBrandingDarkImagePath
+        if (-not [string]::IsNullOrEmpty($darkBannerScript)) {
+            Write-DATLogEntry -Value "[Toast] Using dark theme branding image: $CustomBrandingDarkImagePath" -Severity 1
+        }
 
         $imageDropBlock = @"
 `$logoBase64 = '$logoBase64'
-try {
+${darkBannerScript}try {
     if (-not [string]::IsNullOrEmpty(`$logoBase64)) {
         Write-ToastLog "Decoding and writing branding logo..."
         `$imgBytes = [Convert]::FromBase64String(`$logoBase64)
@@ -19709,6 +20487,8 @@ function New-DATIntuneProgressToastScript {
     $header = @"
 <#
     Driver Automation Tool - Install Progress Notification
+    Required Notice: Copyright (c) Maurice Daly. All rights reserved.
+    License: PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
     Update Type : $UpdateType
     Built       : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
     Runs in the signed-in user's session through a scheduled task. Shows the progress the SYSTEM
@@ -20872,6 +21652,13 @@ function Show-DATStatusToast {
     $scriptContent = $scriptContent.Replace('{{RESTART_DELAY_SECONDS}}', [string]$RestartDelaySeconds)
     $scriptContent = $scriptContent.Replace('{{DISABLE_RESTART}}', $(if ($DisableRestart) { '$true' } else { '$false' }))
     $scriptContent = $scriptContent.Replace('{{ALARM_MODE}}', $(if ($AlarmMode) { '$true' } else { '$false' }))
+    # Dell boot logo switch (issue #990): a fixed value from Get-DATDellBiosLogoSwitch, and only for
+    # a Dell BIOS script, so driver scripts and other manufacturers' BIOS scripts are unchanged.
+    $dellLogoSwitch = if ($UpdateType -eq 'BIOS' -and $OEM -eq 'Dell') { Get-DATDellBiosLogoSwitch -Action $DellBIOSLogoAction } else { '' }
+    $scriptContent = $scriptContent.Replace('{{DELL_LOGO_SWITCH}}', $dellLogoSwitch)
+    if ($dellLogoSwitch) {
+        Write-DATLogEntry -Value "[$TargetPlatform] Dell BIOS logo action $DellBIOSLogoAction -- the flash command adds $dellLogoSwitch" -Severity 1
+    }
     if ($TargetPlatform -eq 'ConfigMgr') {
         $scriptContent = ConvertTo-DATConfigMgrLogPath -ScriptContent $scriptContent
     }
@@ -21164,6 +21951,8 @@ function Set-DATApplicability {
     $scriptContent = @'
 <#
     Driver Automation Tool - Requirement Script
+    Required Notice: Copyright (c) Maurice Daly. All rights reserved.
+    License: PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
     OEM: {0}
     Model: {1}
     OS: {2}
@@ -21446,6 +22235,8 @@ $pendingRebootGuard
     $scriptContent = @'
 <#
     Driver Automation Tool - Detection Script
+    Required Notice: Copyright (c) Maurice Daly. All rights reserved.
+    License: PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
     OEM: {0}
     Model: {1}
     OS: {2}
@@ -22808,6 +23599,8 @@ function New-DATPackageScriptSet {
         [int]$MaxDeferrals = 0,
         [int]$RestartDelaySeconds = 600,
         [string]$CustomBrandingPath,
+        # Banner for toasts that use a dark palette (issue #1000)
+        [string]$CustomBrandingDarkPath,
         [string]$CustomToastTitle,
         [string]$CustomToastBody,
         [string]$CustomToastGreeting,
@@ -22882,9 +23675,9 @@ function New-DATPackageScriptSet {
         if ($ReminderIntervalHours -ne 4) { $installScriptParams['ReminderIntervalHours'] = $ReminderIntervalHours }
         if (-not [string]::IsNullOrWhiteSpace($ConfigMgrApplicationName)) { $installScriptParams['ConfigMgrApplicationName'] = $ConfigMgrApplicationName }
     }
-    if ($UpdateType -eq 'BIOS' -and $OEM -ieq 'Dell') { $installScriptParams['DellBiosLogoAction'] = $DellBiosLogoAction }
     $installScriptParams['ShowInstallProgress'] = [bool]$ShowInstallProgress
     $installScriptParams['SilentDuringAutopilot'] = [bool]$SilentDuringAutopilot
+    if ($DellBiosLogoAction -ne 'DoNotManage') { $installScriptParams['DellBiosLogoAction'] = $DellBiosLogoAction }
     New-DATIntuneInstallScript @installScriptParams
     Write-DATLogEntry -Value "[$TargetPlatform Pipeline] Install script created: $installScriptPath" -Severity 1 -UpdateUI
 
@@ -22897,6 +23690,7 @@ function New-DATPackageScriptSet {
             BrandingPath = Join-Path $global:ScriptDirectory 'Branding'
         }
         if (-not [string]::IsNullOrEmpty($CustomBrandingPath)) { $toastParams['CustomBrandingImagePath'] = $CustomBrandingPath }
+        if (-not [string]::IsNullOrEmpty($CustomBrandingDarkPath)) { $toastParams['CustomBrandingDarkImagePath'] = $CustomBrandingDarkPath }
         if (-not [string]::IsNullOrEmpty($CustomToastTitle)) { $toastParams['CustomToastTitle'] = $CustomToastTitle }
         if (-not [string]::IsNullOrEmpty($CustomToastBody))  { $toastParams['CustomToastBody']  = $CustomToastBody  }
         if (-not [string]::IsNullOrEmpty($CustomToastGreeting))  { $toastParams['CustomToastGreeting']  = $CustomToastGreeting  }
@@ -22921,6 +23715,7 @@ function New-DATPackageScriptSet {
             BrandingPath = Join-Path $global:ScriptDirectory 'Branding'
         }
         if (-not [string]::IsNullOrEmpty($CustomBrandingPath)) { $statusToastParams['CustomBrandingImagePath'] = $CustomBrandingPath }
+        if (-not [string]::IsNullOrEmpty($CustomBrandingDarkPath)) { $statusToastParams['CustomBrandingDarkImagePath'] = $CustomBrandingDarkPath }
         if ($ShowBrandingBannerAllToasts) { $statusToastParams['ShowBrandingBanner'] = $true }
         if ($UpdateType -eq 'BIOS' -and $RestartDelaySeconds -gt 0) {
             $statusToastParams['RestartDelayMinutes'] = [math]::Round($RestartDelaySeconds / 60, 0)
@@ -23396,6 +24191,7 @@ function Invoke-DATToastTestPackageCreation {
         [int]$MaxDeferrals = 0,
         [int]$RestartDelaySeconds = 600,
         [string]$CustomBrandingPath,
+        [AllowEmptyString()][string]$CustomBrandingDarkPath,
         [AllowEmptyString()][string]$CustomToastTextsJson,
         [AllowEmptyString()][string]$ToastThemeJson = '',
         [switch]$ShowInstallProgress,
@@ -23434,6 +24230,7 @@ function Invoke-DATToastTestPackageCreation {
     if ($MaxDeferrals -gt 0) { $scriptSetParams['MaxDeferrals'] = $MaxDeferrals }
     if ($RestartDelaySeconds -ne 600) { $scriptSetParams['RestartDelaySeconds'] = $RestartDelaySeconds }
     if (-not [string]::IsNullOrEmpty($CustomBrandingPath)) { $scriptSetParams['CustomBrandingPath'] = $CustomBrandingPath }
+    if (-not [string]::IsNullOrEmpty($CustomBrandingDarkPath)) { $scriptSetParams['CustomBrandingDarkPath'] = $CustomBrandingDarkPath }
 
     $workDir = Join-Path $global:TempDirectory "ToastTest\$UpdateType"
     if (-not (Test-Path $workDir)) { New-Item -Path $workDir -ItemType Directory -Force | Out-Null }
@@ -23573,6 +24370,8 @@ function Invoke-DATIntunePackageCreation {
         [int]$RestartDelaySeconds = 600,
         [string]$DebugBuildPath,
         [string]$CustomBrandingPath,
+        # Banner for toasts that use a dark palette (issue #1000); passed on to New-DATPackageScriptSet
+        [string]$CustomBrandingDarkPath,
         [string]$Version,
         [string]$ReleaseDate,
         [string]$HPPasswordBinPath,
@@ -24262,6 +25061,35 @@ function Repair-DATCatalogSurfaceSku {
     return $Catalog
 }
 
+# Driver catalog rows the DAT API serves only on request: HP models HP supports on a Windows 11
+# release but publishes no driver pack for (hp-reference -> Source HPReference), and Lenovo
+# ThinkCentre neo models catalogv2.xml leaves out (lenovo-reference -> Source LenovoReference, #994).
+# The API leaves them out for clients that do not ask, because those clients would look each one up
+# in the OEM's pack catalog at build time and fail. This client builds them in Latest Drivers mode
+# (Resolve-DATDriverBuildType).
+$script:DATDriverCatalogIncludes = @('hp-reference', 'lenovo-reference')
+
+function Get-DATDriverCatalogRequest {
+    <#
+    .SYNOPSIS
+        Returns the driver catalog URL, asking for the opt-in rows this client builds, and the name
+        of the file it is cached in.
+    .DESCRIPTION
+        The cache file is named after the rows asked for. Otherwise a client upgraded from one that
+        asked for fewer would serve that catalog from its 24-hour cache, without the new rows.
+        LegacyCacheFileName is the file releases before 10.5.0 cached the catalog in, without the
+        reference rows. Get-DATDriverCatalog falls back to it only when the API is unreachable and
+        there is no new cache yet, and removes it after the first successful download.
+    #>
+    [CmdletBinding()]
+    param ()
+    [pscustomobject]@{
+        Url                 = "https://api.driverautomationtool.com/api/catalog/drivers?include=$($script:DATDriverCatalogIncludes -join ',')"
+        CacheFileName       = "DATDriverCatalog_$($script:DATDriverCatalogIncludes -join '_').json"
+        LegacyCacheFileName = 'DATDriverCatalog.json'
+    }
+}
+
 function Get-DATDriverCatalog {
 
     [CmdletBinding()]
@@ -24274,8 +25102,11 @@ function Get-DATDriverCatalog {
         return $global:DriverCatalog
     }
 
-    $catalogURL = "https://api.driverautomationtool.com/api/catalog/drivers"
-    $cachePath = Join-Path $global:TempDirectory "DATDriverCatalog.json"
+    $catalogRequest = Get-DATDriverCatalogRequest
+    $catalogURL = $catalogRequest.Url
+    $cachePath = Join-Path $global:TempDirectory $catalogRequest.CacheFileName
+    # Cached by a release before 10.5.0, without the reference rows (see Get-DATDriverCatalogRequest)
+    $legacyCachePath = Join-Path $global:TempDirectory $catalogRequest.LegacyCacheFileName
 
     # Check if cached file is fresh (less than 24 hours old) to avoid unnecessary downloads
     $cacheIsFresh = (Test-Path $cachePath) -and ((Get-Date) - (Get-Item $cachePath).LastWriteTime).TotalHours -lt 24
@@ -24320,6 +25151,13 @@ function Get-DATDriverCatalog {
                 Invoke-WebRequest -Uri $catalogURL -OutFile $tempDownload -Headers $hmacHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
                 Move-Item -Path $tempDownload -Destination $cachePath -Force
                 $downloaded = $true
+                # The new cache now exists, so the old one is no longer needed as a fallback
+                if (Test-Path $legacyCachePath) {
+                    Remove-Item -Path $legacyCachePath -Force -ErrorAction SilentlyContinue
+                    if (-not (Test-Path $legacyCachePath)) {
+                        Write-DATLogEntry -Value "[DRIVERS] Removed the driver catalog cached by an earlier release ($legacyCachePath)" -Severity 1
+                    }
+                }
                 break
             } catch {
                 if (Test-Path $tempDownload) { Remove-Item $tempDownload -Force -ErrorAction SilentlyContinue }
@@ -24334,6 +25172,12 @@ function Get-DATDriverCatalog {
                     # If download fails but we have a cached copy, use it
                     if (Test-Path $cachePath) {
                         Write-DATLogEntry -Value "[DRIVERS] Using previously cached driver catalog" -Severity 2
+                        $downloaded = $true
+                    } elseif (Test-Path $legacyCachePath) {
+                        # First run after an upgrade with the API unreachable: better the old catalog
+                        # than none. It is kept until a download succeeds.
+                        Write-DATLogEntry -Value "[DRIVERS] Using the driver catalog cached by an earlier release. It lists no HP or Lenovo models without an SCCM driver pack until the next successful download." -Severity 2
+                        $cachePath = $legacyCachePath
                         $downloaded = $true
                     } else {
                         throw "Driver catalog unavailable after 3 attempts: $($_.Exception.Message)"
@@ -26200,6 +27044,8 @@ function Save-DATDellLatestManifest {
     param (
         [Parameter(Mandatory)][hashtable]$Manifest
     )
+    # A Driver Pack Explorer lookup builds nothing, so it must not change what the next build compares against
+    if ($global:DATDriverPackExplorerRun) { return $true }
     $path = Get-DATDellLatestManifestPath
     try {
         $json = $Manifest | ConvertTo-Json -Depth 6
@@ -26422,6 +27268,8 @@ function Save-DATLenovoLatestManifest {
     param (
         [Parameter(Mandatory)][hashtable]$Manifest
     )
+    # A Driver Pack Explorer lookup builds nothing, so it must not change what the next build compares against
+    if ($global:DATDriverPackExplorerRun) { return $true }
     $path = Get-DATLenovoLatestManifestPath
     try {
         $json = $Manifest | ConvertTo-Json -Depth 6
@@ -26546,6 +27394,8 @@ function Save-DATHPSoftPaqManifest {
     param (
         [Parameter(Mandatory)][hashtable]$Manifest
     )
+    # A Driver Pack Explorer lookup builds nothing, so it must not change what the next build compares against
+    if ($global:DATDriverPackExplorerRun) { return $true }
     $path = Get-DATHPSoftPaqManifestPath
     try {
         $json = $Manifest | ConvertTo-Json -Depth 6
@@ -26905,6 +27755,8 @@ function Send-DATDriverManifest {
         [AllowEmptyString()][string]$Architecture = ''
     )
 
+    # A Driver Pack Explorer lookup is not a package, so there is nothing to report
+    if ($global:DATDriverPackExplorerRun) { return $false }
     if (-not (Test-DATTelemetryEnabled)) { return $false }
 
     $config = Get-DATTelemetryConfig
@@ -27963,3 +28815,2349 @@ function Repair-DATDriverPackageNames {
 }
 
 #endregion Driver Package Name Repair
+
+#region Driver Pack Explorer
+
+# Windows build numbers the driver catalog uses in place of a release name
+$script:DATCatalogBuildLabels = @{ '22000' = '21H2'; '22621' = '22H2'; '22631' = '23H2'; '26100' = '24H2'; '26200' = '25H2'; '26300' = '26H2'; '28000' = '26H1' }
+
+function ConvertFrom-DATInfBytes {
+    # Vendors ship INFs as UTF-16, UTF-8 or a legacy code page, usually with no marker to say which
+    param ([byte[]]$Bytes)
+
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $Bytes.Length - 3)
+    }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [System.Text.Encoding]::Unicode.GetString($Bytes, 2, $Bytes.Length - 2)
+    }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $Bytes.Length - 2)
+    }
+    # UTF-16 with no marker leaves a zero byte beside every ASCII character
+    if ($Bytes.Length -ge 4 -and $Bytes[1] -eq 0 -and $Bytes[3] -eq 0) { return [System.Text.Encoding]::Unicode.GetString($Bytes) }
+    if ($Bytes.Length -ge 4 -and $Bytes[0] -eq 0 -and $Bytes[2] -eq 0) { return [System.Text.Encoding]::BigEndianUnicode.GetString($Bytes) }
+    return [System.Text.Encoding]::GetEncoding('iso-8859-1').GetString($Bytes)
+}
+
+function Get-DATInfSection {
+    # Returns section name (lower case) -> entries, with comments removed and continued lines joined
+    param ([AllowEmptyString()][string]$Text)
+
+    $sections = @{}
+    $entries = $null
+    $pending = ''
+    foreach ($raw in ($Text -split "\r\n|\n|\r")) {
+        # A semicolon starts a comment unless it is inside quotes
+        $line = $raw
+        if ($line.IndexOf(';') -ge 0) {
+            $inQuote = $false
+            for ($i = 0; $i -lt $line.Length; $i++) {
+                $ch = $line[$i]
+                if ($ch -eq '"') { $inQuote = -not $inQuote }
+                elseif ($ch -eq ';' -and -not $inQuote) { $line = $line.Substring(0, $i); break }
+            }
+        }
+        $line = $pending + $line.Trim()
+        $pending = ''
+        if ($line.EndsWith('\')) {
+            $pending = $line.Substring(0, $line.Length - 1).TrimEnd() + ' '
+            continue
+        }
+        if ($line.Length -eq 0) { continue }
+
+        if ($line[0] -eq '[') {
+            $close = $line.IndexOf(']')
+            if ($close -gt 1) {
+                $name = $line.Substring(1, $close - 1).Trim().ToLowerInvariant()
+                if (-not $sections.ContainsKey($name)) { $sections[$name] = New-Object System.Collections.Generic.List[string] }
+                $entries = $sections[$name]
+            }
+            continue
+        }
+        if ($null -ne $entries) { $entries.Add($line) }
+    }
+    if ($pending.Trim().Length -gt 0 -and $null -ne $entries) { $entries.Add($pending.Trim()) }
+    return $sections
+}
+
+function Resolve-DATInfValue {
+    # Strips quotes and replaces %tokens%. An unknown token stays visible rather than going blank.
+    param ([AllowEmptyString()][string]$Value, [hashtable]$Strings)
+
+    $resolved = $Value.Trim()
+    if ($resolved.Length -ge 2 -and $resolved[0] -eq '"' -and $resolved[$resolved.Length - 1] -eq '"') {
+        $resolved = $resolved.Substring(1, $resolved.Length - 2).Replace('""', '"')
+    }
+    if ($resolved.IndexOf('%') -lt 0) { return $resolved }
+    foreach ($match in [regex]::Matches($resolved, '%([^%]+)%')) {
+        $key = $match.Groups[1].Value.Trim().ToLowerInvariant()
+        if ($Strings.ContainsKey($key)) { $resolved = $resolved.Replace($match.Value, $Strings[$key]) }
+    }
+    return $resolved
+}
+
+function Get-DATInfDetail {
+    <#
+    .SYNOPSIS
+        Reads a driver INF: class, vendor, version, date, architectures, device names and hardware IDs.
+    .DESCRIPTION
+        Unlike the quick scan in New-DATDriverManifest, this reads the whole file and resolves
+        %tokens% from the Strings section, so a provider or device shows its name. The default
+        Strings section wins, and a localized one fills any gaps.
+    .PARAMETER Path
+        The INF file.
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    $sections = Get-DATInfSection -Text (ConvertFrom-DATInfBytes -Bytes ([System.IO.File]::ReadAllBytes($Path)))
+
+    $strings = @{}
+    $stringSections = @($sections.Keys | Where-Object { $_ -eq 'strings' -or $_ -like 'strings.*' } |
+        Sort-Object -Property @{ Expression = { $_ -ne 'strings' } }, @{ Expression = { $_ } })
+    foreach ($name in $stringSections) {
+        foreach ($entry in $sections[$name]) {
+            $split = $entry.IndexOf('=')
+            if ($split -lt 1) { continue }
+            $key = $entry.Substring(0, $split).Trim().ToLowerInvariant()
+            if (-not $strings.ContainsKey($key)) {
+                $strings[$key] = Resolve-DATInfValue -Value $entry.Substring($split + 1) -Strings @{}
+            }
+        }
+    }
+
+    $version = @{}
+    if ($sections.ContainsKey('version')) {
+        foreach ($entry in $sections['version']) {
+            $split = $entry.IndexOf('=')
+            if ($split -lt 1) { continue }
+            $version[$entry.Substring(0, $split).Trim().ToLowerInvariant()] = $entry.Substring($split + 1).Trim()
+        }
+    }
+
+    $driverVersion = ''
+    $releaseDate = ''
+    if ($version.ContainsKey('driverver')) {
+        $parts = (Resolve-DATInfValue -Value $version['driverver'] -Strings $strings) -split ','
+        $releaseDate = $parts[0].Trim()
+        if ($parts.Count -gt 1) { $driverVersion = $parts[1].Trim() }
+        $parsedDate = [datetime]::MinValue
+        if ([datetime]::TryParseExact($releaseDate, [string[]]@('MM/dd/yyyy', 'M/d/yyyy'),
+                [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
+            $releaseDate = $parsedDate.ToString('yyyy-MM-dd')
+        }
+    }
+
+    $catalogKey = @($version.Keys | Where-Object { $_ -eq 'catalogfile' })
+    if ($catalogKey.Count -eq 0) {
+        $catalogKey = @($version.Keys | Where-Object { $_ -like 'catalogfile.*' } |
+            Sort-Object -Property @{ Expression = { $_ -notlike '*amd64*' } }, @{ Expression = { $_ } })
+    }
+
+    # [Manufacturer] names the model sections, and its decorations say which platforms they cover
+    $manufacturer = ''
+    $architectures = New-Object System.Collections.Generic.List[string]
+    $descriptions = New-Object System.Collections.Generic.List[string]
+    $hardwareIds = New-Object System.Collections.Generic.List[string]
+    $seenDescriptions = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $seenIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    if ($sections.ContainsKey('manufacturer')) {
+        foreach ($entry in $sections['manufacturer']) {
+            $split = $entry.IndexOf('=')
+            $left = if ($split -ge 1) { $entry.Substring(0, $split) } else { $entry }
+            $right = if ($split -ge 1) { $entry.Substring($split + 1) } else { $entry }
+            if ([string]::IsNullOrEmpty($manufacturer)) { $manufacturer = Resolve-DATInfValue -Value $left -Strings $strings }
+
+            $parts = @($right -split ',' | ForEach-Object { $_.Trim() })
+            $modelSection = $parts[0].ToLowerInvariant()
+            # Only these hold devices. Other sections can share the prefix, such as [Maker.AddReg].
+            $modelSections = New-Object System.Collections.Generic.List[string]
+            $modelSections.Add($modelSection)
+            foreach ($decoration in @($parts | Select-Object -Skip 1)) {
+                $modelSections.Add("$modelSection.$($decoration.ToLowerInvariant())")
+                if ($decoration -notmatch '(?i)^nt(amd64|arm64|x86|ia64|arm)\b') { continue }
+                $architecture = switch ($Matches[1].ToLowerInvariant()) {
+                    'amd64' { 'x64' }
+                    'arm64' { 'Arm64' }
+                    'x86'   { 'x86' }
+                    'ia64'  { 'IA64' }
+                    default { 'ARM' }
+                }
+                if (-not $architectures.Contains($architecture)) { $architectures.Add($architecture) }
+            }
+
+            foreach ($name in $modelSections) {
+                if (-not $sections.ContainsKey($name)) { continue }
+                foreach ($model in $sections[$name]) {
+                    $modelSplit = $model.IndexOf('=')
+                    if ($modelSplit -lt 1) { continue }
+                    $description = Resolve-DATInfValue -Value $model.Substring(0, $modelSplit) -Strings $strings
+                    if ($seenDescriptions.Add($description)) { $descriptions.Add($description) }
+                    foreach ($id in @($model.Substring($modelSplit + 1) -split ',' | Select-Object -Skip 1)) {
+                        $trimmedId = (Resolve-DATInfValue -Value $id -Strings $strings).Trim()
+                        if ($trimmedId.Length -gt 0 -and $seenIds.Add($trimmedId)) { $hardwareIds.Add($trimmedId) }
+                    }
+                }
+            }
+        }
+    }
+
+    $classValue = if ($version.ContainsKey('class')) { Resolve-DATInfValue -Value $version['class'] -Strings $strings } else { '' }
+    $classGuid = if ($version.ContainsKey('classguid')) { Resolve-DATInfValue -Value $version['classguid'] -Strings $strings } else { '' }
+    $provider = if ($version.ContainsKey('provider')) { Resolve-DATInfValue -Value $version['provider'] -Strings $strings } else { '' }
+    $catalogFile = if ($catalogKey.Count -gt 0) { Resolve-DATInfValue -Value $version[$catalogKey[0]] -Strings $strings } else { '' }
+
+    [pscustomobject]@{
+        InfName            = [System.IO.Path]::GetFileName($Path)
+        Class              = $classValue
+        ClassGuid          = $classGuid
+        Provider           = $provider
+        Manufacturer       = $manufacturer
+        Version            = $driverVersion
+        ReleaseDate        = $releaseDate
+        CatalogFile        = $catalogFile
+        Architectures      = $architectures.ToArray()
+        DeviceDescriptions = $descriptions.ToArray()
+        HardwareIds        = $hardwareIds.ToArray()
+    }
+}
+
+function Get-DATDriverPackContent {
+    <#
+    .SYNOPSIS
+        Reads every INF in an extracted driver pack into one row per driver.
+    .DESCRIPTION
+        For HP SoftPaq builds each SoftPaq is staged in a folder named after its number, and
+        DATDriverManifest.json names it, so those rows carry a SoftPaq section. An HP driver pack
+        is a single SoftPaq with no such folders, so it stays flat, as do other manufacturers.
+
+        A Driver Pack Explorer read lists drivers before the whole pack has extracted: the Latest
+        Drivers paths read each driver's folder as soon as it lands (Publish-DATDriverPackExplorerRow).
+        -RelativeTo and -Components give those early rows the RelativePath and SoftPaq section the
+        finished read gives them, and -ReadCache lets the finished read reuse what was parsed early,
+        because parsing is most of the time a read takes (about 20 ms an INF).
+    .PARAMETER Path
+        The folder holding the extracted drivers.
+    .PARAMETER OEM
+        The manufacturer.
+    .PARAMETER RelativeTo
+        The folder RelativePath is measured from, when -Path is one driver's folder inside it.
+        Defaults to -Path.
+    .PARAMETER Components
+        HP SoftPaq records (id, name, version, category, releaseDate) to use instead of
+        DATDriverManifest.json, which is only written once the whole pack has extracted.
+    .PARAMETER RowSink
+        A queue that receives each row as soon as it is read.
+    .PARAMETER ReadCache
+        Parsed INF files to reuse and add to, keyed by RelativePath, size and last write time.
+        Only successful parses are kept, so an INF that could not be read is tried again.
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$Path,
+        [AllowEmptyString()][string]$OEM = '',
+        [AllowEmptyString()][string]$RelativeTo = '',
+        [object[]]$Components,
+        [System.Collections.Concurrent.ConcurrentQueue[object]]$RowSink,
+        [System.Collections.IDictionary]$ReadCache
+    )
+
+    $root = (Get-Item -LiteralPath $Path).FullName.TrimEnd('\', '/')
+    $relativeRoot = if ([string]::IsNullOrEmpty($RelativeTo)) { $root } else { (Get-Item -LiteralPath $RelativeTo).FullName.TrimEnd('\', '/') }
+
+    # Not $components: PowerShell names are case-insensitive, so that would overwrite -Components
+    $componentById = @{}
+    if ($OEM -eq 'HP') {
+        $manifestPath = Join-Path $root 'DATDriverManifest.json'
+        $componentSource = @()
+        if ($PSBoundParameters.ContainsKey('Components')) {
+            $componentSource = @($Components)
+        } elseif (Test-Path -LiteralPath $manifestPath) {
+            try {
+                $componentSource = @((Get-Content -LiteralPath $manifestPath -Raw -ErrorAction Stop | ConvertFrom-Json).components)
+            } catch {
+                Write-DATLogEntry -Value "[Driver Pack Explorer] Could not read $manifestPath -- $($_.Exception.Message)" -Severity 2
+            }
+        }
+        foreach ($component in $componentSource) {
+            if ($null -ne $component -and -not [string]::IsNullOrEmpty("$($component.id)")) { $componentById["$($component.id)"] = $component }
+        }
+    }
+
+    $rows = foreach ($file in @(Get-ChildItem -LiteralPath $root -Filter '*.inf' -Recurse -File -ErrorAction SilentlyContinue)) {
+        $base = if ($file.FullName.StartsWith("$relativeRoot\", [System.StringComparison]::OrdinalIgnoreCase)) { $relativeRoot } else { $root }
+        $relativePath = $file.FullName.Substring($base.Length).TrimStart('\', '/')
+
+        $softPaq = ''; $softPaqId = ''; $softPaqName = ''; $softPaqVersion = ''; $softPaqCategory = ''; $softPaqDate = ''
+        if ($componentById.Count -gt 0) {
+            $softPaq = 'Other drivers'
+            if (($relativePath -split '[\\/]')[0] -match '(?i)^(?:sp)?(\d{4,})$') {
+                $softPaqId = "SP$($Matches[1])"
+                $softPaq = $softPaqId
+                if ($componentById.ContainsKey($softPaqId)) {
+                    $component = $componentById[$softPaqId]
+                    $softPaqName = "$($component.name)"
+                    $softPaqVersion = "$($component.version)"
+                    $softPaqCategory = "$($component.category)"
+                    $softPaqDate = "$($component.releaseDate)"
+                    if ($softPaqName) { $softPaq = "$softPaqId - $softPaqName" }
+                }
+            }
+        }
+
+        $detail = $null
+        $readError = ''
+        $cacheKey = "$relativePath|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)"
+        if ($null -ne $ReadCache -and $ReadCache.Contains($cacheKey)) {
+            $detail = $ReadCache[$cacheKey]
+        } else {
+            try {
+                $detail = Get-DATInfDetail -Path $file.FullName
+                if ($null -ne $ReadCache -and $null -ne $detail) { $ReadCache[$cacheKey] = $detail }
+            } catch {
+                $readError = $_.Exception.Message
+                Write-DATLogEntry -Value "[Driver Pack Explorer] Could not read $relativePath -- $readError" -Severity 2
+            }
+        }
+
+        # @() on the outside: an if expression turns a one-item array into the item itself
+        $deviceNames = @(if ($detail) { $detail.DeviceDescriptions })
+        $row = [pscustomobject]@{
+            Name               = if ($deviceNames.Count -gt 0) { $deviceNames[0] } else { $file.Name }
+            InfName            = $file.Name
+            RelativePath       = $relativePath
+            Class              = if ($detail) { $detail.Class } else { '' }
+            ClassGuid          = if ($detail) { $detail.ClassGuid } else { '' }
+            Vendor             = if ($detail) { $detail.Provider } else { '' }
+            Manufacturer       = if ($detail) { $detail.Manufacturer } else { '' }
+            Version            = if ($detail) { $detail.Version } else { '' }
+            ReleaseDate        = if ($detail) { $detail.ReleaseDate } else { '' }
+            CatalogFile        = if ($detail) { $detail.CatalogFile } else { '' }
+            Architectures      = if ($detail) { @($detail.Architectures) -join ', ' } else { '' }
+            DeviceNames        = $deviceNames
+            HardwareIds        = @(if ($detail) { $detail.HardwareIds })
+            SoftPaq            = $softPaq
+            SoftPaqId          = $softPaqId
+            SoftPaqName        = $softPaqName
+            SoftPaqVersion     = $softPaqVersion
+            SoftPaqCategory    = $softPaqCategory
+            SoftPaqReleaseDate = $softPaqDate
+            ReadError          = $readError
+        }
+        if ($null -ne $RowSink) { $RowSink.Enqueue($row) }
+        $row
+    }
+    return @($rows | Sort-Object -Property SoftPaq, Class, Name)
+}
+
+function Set-DATDriverPackExplorerStatus {
+    # The status line during a Driver Pack Explorer read, which the page shows above the table.
+    # Builds keep their own messages, so outside a read this writes nothing.
+    param ([Parameter(Mandatory)][AllowEmptyString()][string]$Message)
+
+    if ($global:DATDriverPackExplorerRun) { Set-DATRegistryValue -Name 'RunningMessage' -Value $Message -Type String }
+}
+
+function Publish-DATDriverPackExplorerRow {
+    <#
+    .SYNOPSIS
+        Sends one extracted driver's rows to the Driver Pack Explorer page while the rest of the
+        pack is still extracting.
+    .DESCRIPTION
+        The Dell and Lenovo Latest Drivers paths and the HP SoftPaq path call this after each
+        driver extracts. It does nothing unless a Driver Pack Explorer read asked for rows, so a
+        build pays nothing for it.
+
+        -Root is the staging folder the whole pack is later copied from, so each row carries the
+        RelativePath the finished read reports for that INF. What is parsed here goes into the
+        read's cache, so the finished read does not parse it again. A failure is logged and never
+        stops the read, which still lists the driver at the end.
+    .PARAMETER Root
+        The staging folder holding every extracted driver.
+    .PARAMETER Path
+        This driver's folder inside -Root.
+    .PARAMETER Components
+        For an HP SoftPaq, its record, which names the section its rows are listed under.
+    .PARAMETER Label
+        Names the driver on the status line while its INF files are read, such as
+        "Dell driver: Intel Wireless".
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Path,
+        [AllowEmptyString()][string]$OEM = '',
+        [object[]]$Components,
+        [AllowEmptyString()][string]$Label = ''
+    )
+
+    $sink = $script:DATDriverPackExplorerSink
+    if (-not $global:DATDriverPackExplorerRun -or $null -eq $sink) { return }
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    if ($Label) { Set-DATDriverPackExplorerStatus -Message "Reading the INF files for $Label..." }
+    try {
+        $readParams = @{ Path = $Path; OEM = $OEM; RelativeTo = $Root; RowSink = $sink; ReadCache = $script:DATDriverPackExplorerReadCache }
+        if ($PSBoundParameters.ContainsKey('Components')) { $readParams['Components'] = @($Components) }
+        $null = Get-DATDriverPackContent @readParams
+    } catch {
+        Write-DATLogEntry -Value "[Driver Pack Explorer] Could not list $Path before the pack finished -- $($_.Exception.Message)" -Severity 2
+    }
+}
+
+function Get-DATCatalogEntryOSInfo {
+    # The Windows versions and build a driver catalog entry is for. These are the Model Selection
+    # rules from the refresh in MainApplication.ps1, so a model is offered in both places or neither.
+    param ($Entry)
+
+    $entryOS = "$($Entry.SupportedOS)".Trim()
+    $majors = @([regex]::Matches($entryOS, '(?i)win(?:dows)?\s*(1[01])') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    $build = ''
+    if ($entryOS -match '(?i)\b(\d{2}H\d)\b') {
+        $build = $Matches[1].ToUpper()
+    } elseif ($entryOS -match '(?i)Build\s*(\d{5})') {
+        # An unknown number matches no selected build, rather than every build
+        $build = if ($script:DATCatalogBuildLabels.ContainsKey($Matches[1])) { $script:DATCatalogBuildLabels[$Matches[1]] } else { "Build $($Matches[1])" }
+    }
+    if ([string]::IsNullOrEmpty($build) -and $Entry.Manufacturer -ne 'Dell' -and -not [string]::IsNullOrEmpty($Entry.DownloadURL)) {
+        # OEM file names often name the build when SupportedOS does not
+        $entryFile = ((("$($Entry.DownloadURL)" -split '\?')[0]) -split '/')[-1]
+        if ($entryFile -match '(?i)(?<![a-z0-9])(\d{2}h[12])(?![a-z0-9])') {
+            $build = $Matches[1].ToUpper()
+        } elseif ($entryFile -match '(?i)win(?:dows)?_?11_(\d{5})(?!\d)' -and $script:DATCatalogBuildLabels.ContainsKey($Matches[1])) {
+            $build = $script:DATCatalogBuildLabels[$Matches[1]]
+        }
+        if ($build -and $majors.Count -eq 0 -and $entryFile -match '(?i)(?<![a-z0-9])w(?:in(?:dows)?)?_?(1[01])(?!\d)') { $majors = @($Matches[1]) }
+    }
+    return @{ OS = $entryOS; Majors = @($majors); Build = $build }
+}
+
+function Get-DATDriverPackModel {
+    <#
+    .SYNOPSIS
+        Lists the models with a driver pack for a manufacturer, OS and architecture.
+    .PARAMETER OEM
+        The manufacturer.
+    .PARAMETER OS
+        The OS, such as 'Windows 11 25H2'.
+    .PARAMETER Architecture
+        x64 or Arm64.
+    .EXAMPLE
+        Get-DATDriverPackModel -OEM Dell -OS 'Windows 11 25H2' -Architecture x64
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][ValidateSet('Dell', 'HP', 'Lenovo', 'Microsoft', 'Acer', 'Panasonic', 'Fujitsu', 'ASUS')][string]$OEM,
+        [Parameter(Mandatory)][string]$OS,
+        [ValidateSet('x64', 'Arm64')][string]$Architecture = 'x64'
+    )
+
+    $osParts = @($OS.Trim() -split '\s+')
+    if ($osParts.Count -lt 2) { throw "'$OS' is not an OS name such as 'Windows 11 25H2'." }
+    $major = $osParts[1]
+    $selectedBuild = if ($osParts.Count -ge 3) { $osParts[2].ToUpper() } else { '' }
+    $windowsVersion = "$($osParts[0]) $major"
+
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($entry in @(Get-DATDriverCatalog)) {
+        if ($entry.Manufacturer -ne $OEM) { continue }
+        # A reference row (HPReference, LenovoReference) has no driver pack to read: it is built from
+        # the OEM's driver list. Left out, the explorer lists exactly what it did before the catalog
+        # carried these rows.
+        if (Test-DATReferenceCatalogSource -OEM "$($entry.Manufacturer)" -Source "$($entry.Source)") { continue }
+
+        if ($entry.SupportedArchitecture) {
+            if (($entry.SupportedArchitecture -replace 'amd64', 'x64') -notmatch [regex]::Escape($Architecture)) { continue }
+        } elseif ($Architecture -eq 'Arm64') {
+            continue
+        }
+
+        $osInfo = Get-DATCatalogEntryOSInfo -Entry $entry
+        if ([string]::IsNullOrEmpty($osInfo.OS) -and [string]::IsNullOrEmpty($entry.DownloadURL)) { continue }
+
+        if ([string]::IsNullOrEmpty($osInfo.Build) -or $entry.Manufacturer -eq 'Dell') {
+            # Dell and Fujitsu packs cover every build. Any other generic entry is no evidence of
+            # support for a specific build, so it is only offered when the OS names no build.
+            if ($entry.Manufacturer -notin @('Dell', 'Fujitsu') -and $selectedBuild) { continue }
+            if (-not [string]::IsNullOrEmpty($osInfo.OS) -and $osInfo.Majors -notcontains $major) { continue }
+            $rowBuild = 'All'
+        } else {
+            if ($osInfo.Majors -notcontains $major) { continue }
+            if ($selectedBuild -and $osInfo.Build -ne $selectedBuild) { continue }
+            $rowBuild = $osInfo.Build
+        }
+
+        $rows.Add([pscustomobject]@{
+            OEM          = $entry.Manufacturer
+            Model        = "$($entry.DisplayName)".Trim()
+            Baseboards   = "$($entry.SupportedDevices)"
+            OS           = $windowsVersion
+            OSBuild      = $rowBuild
+            Architecture = $Architecture
+            Version      = "$($entry.Version)"
+            ReleaseDate  = "$($entry.ReleaseDate)"
+            DownloadURL  = "$($entry.DownloadURL)"
+        })
+    }
+
+    # A build-specific pack replaces the generic one, and the newest entry wins for each model
+    $latest = foreach ($group in ($rows | Group-Object -Property Model, Baseboards)) {
+        $group.Group | Sort-Object -Property @{ Expression = { $_.OSBuild -eq 'All' } }, @{ Expression = { $_.ReleaseDate }; Descending = $true } | Select-Object -First 1
+    }
+    return @($latest | Sort-Object -Property Model)
+}
+
+function Remove-DATDriverPackExplorerWork {
+    # A stopped or failed read can leave its download or extraction process running. That process
+    # holds its file open, which fails the delete, so it has to end first.
+    param (
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$StopProcesses
+    )
+
+    if ($StopProcesses) {
+        try {
+            $users = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | Where-Object {
+                $_.CommandLine -and $_.ProcessId -ne $PID -and $_.CommandLine.IndexOf($Path, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+            })
+            foreach ($user in $users) {
+                Write-DATLogEntry -Value "[Driver Pack Explorer] Ending $($user.Name), which is still using $Path" -Severity 2
+                Stop-Process -Id $user.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+        } catch {
+            Write-DATLogEntry -Value "[Driver Pack Explorer] Could not check what is using $Path -- $($_.Exception.Message)" -Severity 2
+        }
+    }
+
+    # A process that has just ended can hold its handles for a moment
+    foreach ($attempt in 1..5) {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $Path)) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+function Find-DATDriverPackModel {
+    <#
+    .SYNOPSIS
+        Searches a list of models by name or baseboard, closest match first.
+    .DESCRIPTION
+        Every word must appear in the model name or its baseboards, in any order, so '840 g11' and
+        '8c13' both work. The text is matched literally, not as a pattern. With -Exact, only a whole
+        model name or a whole baseboard counts, which is how the page knows to fill in the name.
+    .PARAMETER Models
+        Rows from Get-DATDriverPackModel.
+    .PARAMETER Search
+        The text to find.
+    .PARAMETER Exact
+        Matches a whole model name or a whole baseboard only.
+    .EXAMPLE
+        Get-DATDriverPackModel -OEM HP -OS 'Windows 11 25H2' | Find-DATDriverPackModel -Search '840 g11'
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(ValueFromPipeline)][AllowEmptyCollection()][object[]]$Models = @(),
+        [AllowEmptyString()][string]$Search = '',
+        [switch]$Exact
+    )
+
+    begin {
+        $allModels = New-Object System.Collections.Generic.List[object]
+    }
+    process {
+        foreach ($row in @($Models)) { if ($null -ne $row) { $allModels.Add($row) } }
+    }
+    end {
+        $text = $Search.Trim()
+        if ([string]::IsNullOrEmpty($text)) {
+            if ($Exact) { return }
+            return $allModels.ToArray()
+        }
+
+        $terms = @($text -split '\s+')
+        $ranked = foreach ($row in $allModels) {
+            $name = "$($row.Model)"
+            $baseboards = "$($row.Baseboards)"
+            $isExact = ($name -ieq $text) -or (@($baseboards -split '[,;\s]+') -contains $text)
+            if ($Exact) {
+                if ($isExact) { [pscustomobject]@{ Rank = 0; Row = $row } }
+                continue
+            }
+
+            $searchable = "$name $baseboards"
+            $missing = @($terms | Where-Object { $searchable.IndexOf($_, [System.StringComparison]::OrdinalIgnoreCase) -lt 0 })
+            if ($missing.Count -gt 0) { continue }
+            $rank = if ($isExact) { 0 } elseif ($name.StartsWith($text, [System.StringComparison]::OrdinalIgnoreCase)) { 1 } else { 2 }
+            [pscustomobject]@{ Rank = $rank; Row = $row }
+        }
+        return @($ranked | Sort-Object -Property Rank, @{ Expression = { "$($_.Row.Model)" } } | ForEach-Object { $_.Row })
+    }
+}
+
+function Invoke-DATDriverPackExplorer {
+    <#
+    .SYNOPSIS
+        Downloads and extracts a model's driver pack, or reads a driver package already in
+        Configuration Manager, and returns the drivers inside it.
+    .DESCRIPTION
+        Uses the same download and extraction as a build, so HP, Dell and Lenovo follow the driver
+        source in Common Settings. A lookup builds nothing: it runs in Explorer mode, which leaves
+        the Latest Drivers and SoftPaq build records and the driver telemetry untouched, and it
+        removes its working folder when it finishes.
+
+        With -PackageID it reads a production driver package from Configuration Manager instead
+        (see Get-DATConfigMgrDriverPackage). Only the INF files are taken out of the package's
+        DriverPackage.wim, straight from its source share, because they are all a read needs.
+    .PARAMETER PackageID
+        A Configuration Manager driver package to read instead of downloading a pack.
+    .PARAMETER SiteServer
+        With -PackageID: the site server. Defaults to this session's connection, then to the one
+        saved in ConfigMgr Settings.
+    .PARAMETER SiteCode
+        With -PackageID: the site code. Defaults as -SiteServer does.
+    .PARAMETER OEM
+        The manufacturer.
+    .PARAMETER Model
+        The model, as listed by Get-DATDriverPackModel.
+    .PARAMETER OS
+        The OS, such as 'Windows 11 25H2'.
+    .PARAMETER Architecture
+        x64 or Arm64.
+    .PARAMETER SystemSKU
+        The baseboard or SKU list, for a model name the catalog lists more than once.
+    .PARAMETER OutputFormat
+        Object returns the result. Table, Json and Csv return text.
+    .PARAMETER OutputPath
+        Saves the output to this file. A .json or .csv name sets the format.
+    .PARAMETER KeepFiles
+        Keeps the extracted files. ExtractedPath in the result says where.
+    .PARAMETER RowSink
+        A queue that receives driver rows as they are read, before the whole pack is done, so a
+        caller can show them straight away. The Latest Drivers paths send each driver's rows as it
+        extracts, and the final read sends every row again, so the same INF can arrive twice:
+        RelativePath identifies it. The returned result is still the complete, sorted list.
+    .EXAMPLE
+        Invoke-DATDriverPackExplorer -OEM Dell -Model 'Latitude 5520' -OS 'Windows 11 25H2' -OutputFormat Table
+    .EXAMPLE
+        Invoke-DATDriverPackExplorer -OEM HP -Model 'EliteBook 840 G11' -OS 'Windows 11 25H2' -OutputPath C:\Temp\drivers.csv
+    .EXAMPLE
+        Invoke-DATDriverPackExplorer -PackageID PS100123 -OutputFormat Table
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Catalog')]
+    param (
+        [Parameter(Mandatory, ParameterSetName = 'Catalog')][ValidateSet('Dell', 'HP', 'Lenovo', 'Microsoft', 'Acer', 'Panasonic', 'Fujitsu', 'ASUS')][string]$OEM,
+        [Parameter(Mandatory, ParameterSetName = 'Catalog')][string]$Model,
+        [Parameter(Mandatory, ParameterSetName = 'Catalog')][string]$OS,
+        [Parameter(ParameterSetName = 'Catalog')][ValidateSet('x64', 'Arm64')][string]$Architecture = 'x64',
+        [Parameter(ParameterSetName = 'Catalog')][AllowEmptyString()][string]$SystemSKU = '',
+        [Parameter(Mandatory, ParameterSetName = 'ConfigMgr')][ValidatePattern('^[A-Za-z0-9]{8}$')][string]$PackageID,
+        [Parameter(ParameterSetName = 'ConfigMgr')][AllowEmptyString()][string]$SiteServer = '',
+        [Parameter(ParameterSetName = 'ConfigMgr')][AllowEmptyString()][string]$SiteCode = '',
+        [ValidateSet('Object', 'Table', 'Json', 'Csv')][string]$OutputFormat = 'Object',
+        [string]$OutputPath,
+        [switch]$KeepFiles,
+        [System.Collections.Concurrent.ConcurrentQueue[object]]$RowSink
+    )
+
+    if ($PSCmdlet.ParameterSetName -eq 'ConfigMgr') {
+        $packageResult = Read-DATConfigMgrDriverPackage -PackageID $PackageID -SiteServer $SiteServer -SiteCode $SiteCode -RowSink $RowSink -KeepFiles:$KeepFiles
+        return (ConvertTo-DATDriverPackExplorerOutput -Result $packageResult -OutputFormat $OutputFormat -OutputPath $OutputPath)
+    }
+
+    $matchedRows = @(Get-DATDriverPackModel -OEM $OEM -OS $OS -Architecture $Architecture | Where-Object { $_.Model -eq $Model })
+    if ($SystemSKU) { $matchedRows = @($matchedRows | Where-Object { $_.Baseboards -eq $SystemSKU }) }
+    if ($matchedRows.Count -eq 0) { throw "The driver catalog has no $OEM pack for '$Model' on $OS $Architecture." }
+    $packRow = $matchedRows[0]
+
+    $osParts = @($OS.Trim() -split '\s+')
+    $windowsBuild = if ($osParts.Count -ge 3) { $osParts[2] } else { '' }
+    $windowsVersion = "$($osParts[0]) $($osParts[1])"
+
+    $regConfig = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
+    $source = 'Driver Pack'
+    if ($OEM -in @('HP', 'Dell', 'Lenovo') -and $regConfig -and $regConfig.HPDriverPackSource -eq 'SoftPaqs') {
+        $source = if ($OEM -eq 'HP') { 'SoftPaqs' } else { 'Latest Drivers' }
+    }
+
+    # Packs run to gigabytes, so use the temp storage a build would use
+    $previousTempDirectory = $global:TempDirectory
+    if ($regConfig -and -not [string]::IsNullOrEmpty($regConfig.TempStoragePath) -and (Test-Path -LiteralPath $regConfig.TempStoragePath)) {
+        $global:TempDirectory = $regConfig.TempStoragePath
+    }
+
+    $workRoot = Join-Path $global:TempDirectory ("DriverPackExplorer\{0}\{1}" -f (ConvertTo-DATSafePathSegment -Segment $OEM), (ConvertTo-DATSafePathSegment -Segment $Model))
+    $extractedPath = Join-Path $workRoot 'Extracted'
+
+    Write-DATLogEntry -Value "[Driver Pack Explorer] Reading the $OEM $Model pack for $OS $Architecture ($source)" -Severity 1
+    $global:DATDriverPackExplorerRun = $true
+    # Read by Publish-DATDriverPackExplorerRow, which the Latest Drivers paths call per driver
+    $script:DATDriverPackExplorerSink = $RowSink
+    $script:DATDriverPackExplorerReadCache = @{}
+    $finished = $false
+    try {
+        if (Test-Path -LiteralPath $workRoot) { Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue }
+        New-Item -Path $workRoot -ItemType Directory -Force | Out-Null
+        Set-DATRegistryValue -Name 'RunningMessage' -Value "Downloading the $OEM $Model driver pack..." -Type String
+        # -ForceRebuild: the skip gates exist to avoid rebuilding, and a lookup still needs the files
+        $downloadResult = Invoke-DATOEMDownloadModule -OEM $OEM -Model $packRow.Model -SystemSKU $packRow.Baseboards `
+            -WindowsBuild $windowsBuild -WindowsVersion $windowsVersion -Architecture $Architecture `
+            -DownloadDestination $workRoot -PackageDestination (Join-Path $workRoot 'Package') `
+            -RegPath $global:RegPath -LogDirectory $global:LogDirectory -TempDirectory $global:TempDirectory `
+            -RunningMode 'Download Only' -CatalogDownloadURL $packRow.DownloadURL -CatalogVersion $packRow.Version `
+            -ForceRebuild -ExtractDownloadOnlyContent $true
+        $packageVersion = "$(@($downloadResult) | Select-Object -Last 1)"
+        if ([string]::IsNullOrEmpty($packageVersion)) { $packageVersion = $packRow.Version }
+
+        if (-not (Test-Path -LiteralPath $extractedPath)) { throw "The $OEM $Model pack did not extract, so it has no INF files to read. See the log for details." }
+        Set-DATRegistryValue -Name 'RunningMessage' -Value "Reading the INF files for $OEM $Model..." -Type String
+        $drivers = @(Get-DATDriverPackContent -Path $extractedPath -OEM $OEM -RowSink $RowSink -ReadCache $script:DATDriverPackExplorerReadCache)
+        if ($drivers.Count -eq 0) { throw "The $OEM $Model pack extracted but has no INF files to read." }
+        $finished = $true
+    } finally {
+        $global:DATDriverPackExplorerRun = $false
+        $script:DATDriverPackExplorerSink = $null
+        $script:DATDriverPackExplorerReadCache = $null
+        Set-DATRegistryValue -Name 'RunningMessage' -Value '' -Type String
+        if (-not ($KeepFiles -and $finished)) {
+            $removed = Remove-DATDriverPackExplorerWork -Path $workRoot -StopProcesses:(-not $finished)
+            if (-not $removed) { Write-DATLogEntry -Value "[Driver Pack Explorer] [Warning] - Could not remove all of $workRoot" -Severity 2 }
+        }
+        if (-not $finished) {
+            # Extraction works here, and only a finished run clears it
+            $buildFolder = Join-Path $global:TempDirectory ("Build\{0}\{1}" -f (ConvertTo-DATSafePathSegment -Segment $OEM), (ConvertTo-DATSafePathSegment -Segment $packRow.Model))
+            if (Test-Path -LiteralPath $buildFolder) { $null = Remove-DATDriverPackExplorerWork -Path $buildFolder -StopProcesses }
+        }
+        $global:TempDirectory = $previousTempDirectory
+    }
+    Write-DATLogEntry -Value "[Driver Pack Explorer] Read $($drivers.Count) INF file(s) from the $OEM $Model pack" -Severity 1
+
+    $result = [pscustomobject]@{
+        OEM            = $OEM
+        Model          = $packRow.Model
+        OS             = $OS
+        Architecture   = $Architecture
+        Source         = $source
+        PackageVersion = $packageVersion
+        DriverCount    = $drivers.Count
+        Drivers        = $drivers
+        ExtractedPath  = if ($KeepFiles) { $extractedPath } else { '' }
+        GeneratedUtc   = (Get-Date).ToUniversalTime().ToString('o')
+    }
+
+    return (ConvertTo-DATDriverPackExplorerOutput -Result $result -OutputFormat $OutputFormat -OutputPath $OutputPath)
+}
+
+function ConvertTo-DATDriverPackExplorerOutput {
+    # Returns a Driver Pack Explorer result in the format asked for, and saves it when -OutputPath
+    # is given. A .csv or .json name sets the format when none was chosen.
+    param (
+        [Parameter(Mandatory)]$Result,
+        [string]$OutputFormat = 'Object',
+        [AllowEmptyString()][string]$OutputPath = ''
+    )
+
+    $drivers = @($Result.Drivers)
+    if ($OutputPath -and $OutputFormat -eq 'Object') {
+        $OutputFormat = switch ([System.IO.Path]::GetExtension($OutputPath).ToLowerInvariant()) {
+            '.csv'  { 'Csv' }
+            '.json' { 'Json' }
+            default { 'Table' }
+        }
+    }
+    $flatDrivers = { $drivers | Select-Object -Property SoftPaq, Name, Class, Vendor, Manufacturer, Version, ReleaseDate, InfName, RelativePath, Architectures, CatalogFile, @{ Name = 'HardwareIds'; Expression = { @($_.HardwareIds) -join ';' } } }
+    $output = switch ($OutputFormat) {
+        'Table' { ($drivers | Select-Object -Property SoftPaq, Name, Class, Vendor, Version, ReleaseDate | Format-Table -AutoSize | Out-String -Width 220) }
+        'Json'  { ($Result | ConvertTo-Json -Depth 6) }
+        'Csv'   { (& $flatDrivers | ConvertTo-Csv -NoTypeInformation) -join [Environment]::NewLine }
+        default { $Result }
+    }
+    if ($OutputPath) {
+        Set-Content -LiteralPath $OutputPath -Value $output -Encoding UTF8 -ErrorAction Stop
+        Write-DATLogEntry -Value "[Driver Pack Explorer] Saved to $OutputPath" -Severity 1
+    }
+    return $output
+}
+
+function Resolve-DATConfigMgrSite {
+    # The site server and site code to read from: the values given, else this session's
+    # connection, else what ConfigMgr Settings saved when the tool last connected. A background
+    # runspace has no connection of its own, so the saved values are what it normally uses.
+    param (
+        [AllowEmptyString()][string]$SiteServer = '',
+        [AllowEmptyString()][string]$SiteCode = ''
+    )
+
+    $saved = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($SiteServer)) { $SiteServer = if ($global:SiteServer) { "$global:SiteServer" } else { "$($saved.SiteServer)" } }
+    if ([string]::IsNullOrWhiteSpace($SiteCode)) { $SiteCode = if ($global:SiteCode) { "$global:SiteCode" } else { "$($saved.SiteCode)" } }
+    if ([string]::IsNullOrWhiteSpace($SiteServer)) {
+        throw 'No Configuration Manager site server is set. Connect to one in ConfigMgr Settings > Environment first.'
+    }
+    if ([string]::IsNullOrWhiteSpace($SiteCode)) { $SiteCode = "$(Get-DATSiteCode -SiteServer $SiteServer)" }
+    # The site code names a WMI namespace, so it is checked before it is used in one
+    if ($SiteCode.Trim() -notmatch '^[A-Za-z0-9]{3}$') {
+        if ([string]::IsNullOrWhiteSpace($SiteCode)) { throw "Could not find the site code for $SiteServer. Check the connection in ConfigMgr Settings > Environment." }
+        throw "'$SiteCode' is not a Configuration Manager site code."
+    }
+    return [pscustomobject]@{ Server = $SiteServer.Trim(); Code = $SiteCode.Trim() }
+}
+
+function ConvertTo-DATConfigMgrDriverPackageRow {
+    # One SMS_Package as a row for the Driver Pack Explorer picker, or $null when it is not a
+    # production driver package. The picker shows and searches Model and Baseboards, so Model is
+    # the package name without its "Drivers - " prefix: OEM, model, OS and architecture.
+    param ($Package)
+
+    $name = "$($Package.Name)"
+    if ($name -notmatch '^Drivers - (.+)$') { return $null }
+    $display = $Matches[1].Trim()
+    # New-DATConfigMgrPkg writes "Models included: <baseboards>" into the description
+    $baseboards = if ("$($Package.Description)" -match '(?i)Models included:\s*(.+?)\s*$') { $Matches[1] } else { '' }
+    return [pscustomobject]@{
+        PackageID    = "$($Package.PackageID)"
+        Name         = $name
+        OEM          = "$($Package.Manufacturer)"
+        Model        = $display
+        PackageModel = "$($Package.MIFName)"
+        OS           = "$($Package.MIFVersion)"
+        Baseboards   = $baseboards
+        Version      = "$($Package.Version)"
+        SourcePath   = "$($Package.PkgSourcePath)"
+    }
+}
+
+function Get-DATConfigMgrDriverPackage {
+    <#
+    .SYNOPSIS
+        Lists the production driver packages the tool has created in Configuration Manager.
+    .DESCRIPTION
+        Reads SMS_Package from the site's SMS Provider over CIM, with the same fallbacks a build
+        uses, so the ConfigMgr console is not needed. A production driver package is one named
+        "Drivers - <OEM> <Model> - <OS> <Arch>", as New-DATConfigMgrPkg names it; pilot and
+        retired packages are left out. Each row carries Model and Baseboards, so the list works
+        with Find-DATDriverPackModel, and PackageID, which Invoke-DATDriverPackExplorer reads.
+    .PARAMETER SiteServer
+        Defaults to this session's connection, then to the site server saved in ConfigMgr Settings.
+    .PARAMETER SiteCode
+        Defaults as -SiteServer does, and is looked up from the site server when neither has one.
+    .PARAMETER OEM
+        Lists one manufacturer's packages only.
+    .EXAMPLE
+        Get-DATConfigMgrDriverPackage -OEM Dell | Find-DATDriverPackModel -Search '5520'
+    #>
+    [CmdletBinding()]
+    param (
+        [AllowEmptyString()][string]$SiteServer = '',
+        [AllowEmptyString()][string]$SiteCode = '',
+        [AllowEmptyString()][string]$OEM = ''
+    )
+
+    $site = Resolve-DATConfigMgrSite -SiteServer $SiteServer -SiteCode $SiteCode
+    $cimSession = New-DATCimSession -ComputerName $site.Server
+    try {
+        $packages = @(Invoke-DATRemoteQuery -CimSession $cimSession -ComputerName $site.Server -Namespace "root\SMS\Site_$($site.Code)" `
+            -Query "SELECT PackageID, Name, Version, Manufacturer, MIFName, MIFVersion, Description, PkgSourcePath FROM SMS_Package WHERE Name LIKE 'Drivers - %'")
+    } finally {
+        if ($null -ne $cimSession) { Remove-CimSession -CimSession $cimSession -ErrorAction SilentlyContinue }
+    }
+
+    $rows = foreach ($package in $packages) {
+        $row = ConvertTo-DATConfigMgrDriverPackageRow -Package $package
+        if ($null -eq $row) { continue }
+        if ($OEM -and $row.OEM -ne $OEM) { continue }
+        $row
+    }
+    return @($rows | Sort-Object -Property Model)
+}
+
+function Expand-DATDriverPackageInf {
+    <#
+    .SYNOPSIS
+        Takes the INF files and DATDriverManifest.json out of a driver package WIM.
+    .DESCRIPTION
+        Reading a package's drivers needs only its INF files, a tiny part of a package that can run
+        to gigabytes. wimlib lists the WIM and extracts just those files, with their folders, from
+        the package source share, without mounting anything. When that fails the whole image is
+        applied instead, and 7-Zip, which can also take out the INF files alone, is used when
+        wimlib is missing. Returns how the files were taken out.
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$WimPath,
+        [Parameter(Mandatory)][string]$Destination
+    )
+
+    # Native tools write progress to stderr; with Stop in force PS 5.1 would turn that into an error
+    $ErrorActionPreference = 'Continue'
+    if (-not (Test-Path -LiteralPath $Destination)) { New-Item -Path $Destination -ItemType Directory -Force | Out-Null }
+
+    $wimlib = Join-Path (Join-Path $global:ToolsDirectory 'Wimlib') 'wimlib-imagex.exe'
+    if (Test-Path -LiteralPath $wimlib) {
+        $listing = @(& $wimlib dir $WimPath 1 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -eq 0) {
+            $infFiles = @($listing | Where-Object { $_ -match '(?i)\.inf$' })
+            if ($infFiles.Count -eq 0) { return 'wimlib (the image has no INF files)' }
+            $wanted = $infFiles + @($listing | Where-Object { $_ -match '(?i)^[\\/]DATDriverManifest\.json$' })
+            $listFile = Join-Path ([System.IO.Path]::GetTempPath()) "dat_inflist_$([System.IO.Path]::GetRandomFileName()).txt"
+            try {
+                [System.IO.File]::WriteAllLines($listFile, [string[]]$wanted, [System.Text.UTF8Encoding]::new($false))
+                # --no-wildcards: a folder name such as "Intel [x64]" is a name, not a pattern
+                $extractOutput = @(& $wimlib extract $WimPath 1 "@$listFile" "--dest-dir=$Destination" --preserve-dir-structure --no-acls --no-wildcards 2>&1)
+                if ($LASTEXITCODE -eq 0) {
+                    Write-DATLogEntry -Value "[Driver Pack Explorer] Took $($infFiles.Count) INF file(s) out of $WimPath with wimlib" -Severity 1
+                    return "wimlib ($($infFiles.Count) INF files)"
+                }
+                Write-DATLogEntry -Value "[Driver Pack Explorer] wimlib could not take the INF files out of $WimPath (exit $LASTEXITCODE): $(($extractOutput | Select-Object -Last 3) -join ' ') -- applying the whole image instead" -Severity 2
+            } finally {
+                Remove-Item -LiteralPath $listFile -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            Write-DATLogEntry -Value "[Driver Pack Explorer] wimlib could not list $WimPath (exit $LASTEXITCODE): $(($listing | Select-Object -Last 3) -join ' ')" -Severity 2
+        }
+
+        Get-ChildItem -LiteralPath $Destination -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        $applyOutput = @(& $wimlib apply $WimPath 1 $Destination --no-acls 2>&1)
+        if ($LASTEXITCODE -eq 0) { return 'wimlib (whole image)' }
+        Write-DATLogEntry -Value "[Driver Pack Explorer] wimlib could not apply $WimPath (exit $LASTEXITCODE): $(($applyOutput | Select-Object -Last 3) -join ' ')" -Severity 2
+    }
+
+    $sevenZip = Get-DAT7ZipPath
+    if (-not [string]::IsNullOrEmpty($sevenZip)) {
+        Get-ChildItem -LiteralPath $Destination -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        $sevenZipOutput = @(& $sevenZip x $WimPath "-o$Destination" '*.inf' 'DATDriverManifest.json' -r -y 2>&1)
+        if ($LASTEXITCODE -eq 0) { return '7-Zip (INF files)' }
+        Write-DATLogEntry -Value "[Driver Pack Explorer] 7-Zip could not extract $WimPath (exit $LASTEXITCODE): $(($sevenZipOutput | Select-Object -Last 3) -join ' ')" -Severity 2
+    }
+    throw "Could not take the drivers out of $WimPath. It needs wimlib-imagex.exe in Tools\Wimlib, or 7-Zip; see the log for what failed."
+}
+
+function Read-DATConfigMgrDriverPackage {
+    <#
+    .SYNOPSIS
+        Reads the drivers in a Configuration Manager driver package, for Invoke-DATDriverPackExplorer.
+    .DESCRIPTION
+        Looks the package up on the site, then reads its source folder: from a DriverPackage.wim
+        only the INF files are taken out, into the temp storage path, and an expanded package
+        (DisableConfigMgrWim) is read where it is on the share. Nothing in the package or on the
+        site is changed, and the extracted files are removed afterwards unless -KeepFiles.
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$PackageID,
+        [AllowEmptyString()][string]$SiteServer = '',
+        [AllowEmptyString()][string]$SiteCode = '',
+        [System.Collections.Concurrent.ConcurrentQueue[object]]$RowSink,
+        [switch]$KeepFiles
+    )
+
+    if ($PackageID -notmatch '^[A-Za-z0-9]{8}$') { throw "'$PackageID' is not a Configuration Manager package ID." }
+    Set-DATRegistryValue -Name 'RunningMessage' -Value "Finding package $PackageID in Configuration Manager..." -Type String
+
+    $site = Resolve-DATConfigMgrSite -SiteServer $SiteServer -SiteCode $SiteCode
+    $cimSession = New-DATCimSession -ComputerName $site.Server
+    try {
+        $package = Invoke-DATRemoteQuery -CimSession $cimSession -ComputerName $site.Server -Namespace "root\SMS\Site_$($site.Code)" `
+            -Query "SELECT PackageID, Name, Version, Manufacturer, MIFName, MIFVersion, Description, PkgSourcePath FROM SMS_Package WHERE PackageID = '$PackageID'" |
+            Select-Object -First 1
+    } finally {
+        if ($null -ne $cimSession) { Remove-CimSession -CimSession $cimSession -ErrorAction SilentlyContinue }
+    }
+    if ($null -eq $package) { throw "Configuration Manager site $($site.Code) has no package $PackageID." }
+
+    $row = ConvertTo-DATConfigMgrDriverPackageRow -Package $package
+    $packageName = "$($package.Name)"
+    $sourcePath = "$($package.PkgSourcePath)".TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($sourcePath)) { throw "Package $PackageID ($packageName) has no source path." }
+    if (-not (Test-Path -LiteralPath $sourcePath)) {
+        throw "Cannot reach the source of package $PackageID ($sourcePath). Check that this account can read that share."
+    }
+
+    $regConfig = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
+    $tempRoot = if ($regConfig -and -not [string]::IsNullOrEmpty($regConfig.TempStoragePath) -and (Test-Path -LiteralPath $regConfig.TempStoragePath)) { $regConfig.TempStoragePath } else { $global:TempDirectory }
+    $workRoot = Join-Path $tempRoot "DriverPackExplorer\ConfigMgr\$PackageID"
+    $wimPath = Join-Path $sourcePath 'DriverPackage.wim'
+    $readRoot = $sourcePath
+    $finished = $false
+    try {
+        if (Test-Path -LiteralPath $wimPath -PathType Leaf) {
+            if (Test-Path -LiteralPath $workRoot) { $null = Remove-DATDriverPackExplorerWork -Path $workRoot }
+            $readRoot = Join-Path $workRoot 'Extracted'
+            Set-DATRegistryValue -Name 'RunningMessage' -Value "Taking the INF files out of $packageName..." -Type String
+            $method = Expand-DATDriverPackageInf -WimPath $wimPath -Destination $readRoot
+            Write-DATLogEntry -Value "[Driver Pack Explorer] $PackageID ($packageName): drivers taken out of DriverPackage.wim by $method" -Severity 1
+        } else {
+            # An expanded package (DisableConfigMgrWim): read the INF files where they are
+            Write-DATLogEntry -Value "[Driver Pack Explorer] $PackageID ($packageName) has no DriverPackage.wim -- reading the INF files in $sourcePath" -Severity 1
+        }
+
+        Set-DATRegistryValue -Name 'RunningMessage' -Value "Reading the INF files for $packageName..." -Type String
+        $drivers = @(Get-DATDriverPackContent -Path $readRoot -OEM "$($package.Manufacturer)" -RowSink $RowSink)
+        if ($drivers.Count -eq 0) { throw "Package $PackageID ($packageName) has no INF files to read." }
+        $finished = $true
+    } finally {
+        Set-DATRegistryValue -Name 'RunningMessage' -Value '' -Type String
+        # Only what this read took out is removed; an expanded package on the share is never touched
+        if ($readRoot -ne $sourcePath -and -not ($KeepFiles -and $finished) -and (Test-Path -LiteralPath $workRoot)) {
+            $removed = Remove-DATDriverPackExplorerWork -Path $workRoot -StopProcesses:(-not $finished)
+            if (-not $removed) { Write-DATLogEntry -Value "[Driver Pack Explorer] [Warning] - Could not remove all of $workRoot" -Severity 2 }
+        }
+    }
+    Write-DATLogEntry -Value "[Driver Pack Explorer] Read $($drivers.Count) INF file(s) from package $PackageID ($packageName)" -Severity 1
+
+    return [pscustomobject]@{
+        OEM            = "$($package.Manufacturer)"
+        Model          = if ($row) { $row.PackageModel } else { "$($package.MIFName)" }
+        OS             = "$($package.MIFVersion)"
+        Architecture   = ''
+        Source         = 'Configuration Manager'
+        PackageVersion = "$($package.Version)"
+        DriverCount    = $drivers.Count
+        Drivers        = $drivers
+        ExtractedPath  = if ($KeepFiles) { $readRoot } else { '' }
+        GeneratedUtc   = (Get-Date).ToUniversalTime().ToString('o')
+        PackageID      = "$($package.PackageID)"
+        PackageName    = $packageName
+    }
+}
+
+#endregion Driver Pack Explorer
+
+#region Security Scanning
+
+# Checks run on downloaded content before it is packaged: a Microsoft Defender scan of the download
+# and everything extracted from it, and a check of driver and BIOS versions against published
+# vulnerabilities (CVEs). See docs/BuildWizardProposal.md section 6 for the design.
+#
+# Settings live in the registry under $global:RegPath with a 'Security' prefix. A build can override
+# them for that run only (Start-DATModelProcessing -SecurityOverride): the Build Wizard does this, and
+# so does a headless build whose BuildConfig carries a Security block.
+
+$script:DATSecurityDefaults = [ordered]@{
+    DefenderScanEnabled          = $true
+    DefenderUpdateSignatures     = $true
+    DefenderMaxSignatureAgeHours = 24
+    DefenderThreatAction         = 'StopItem'
+    CveCheckEnabled              = $true
+    CveSourceOem                 = $true
+    CveSourceNvd                 = $true
+    CveSourceKev                 = $true
+    CveWarnSeverity              = 'Medium'
+    CveHoldSeverity              = 'Never'
+    CveHoldOnKev                 = $false
+    ReportEnabled                = $true
+    TeamsFindings                = $false
+}
+
+# Allowed values for the settings that are not switches
+$script:DATSecurityChoices = @{
+    DefenderThreatAction = @('StopItem', 'StopBuild')
+    CveWarnSeverity      = @('Low', 'Medium', 'High', 'Critical')
+    CveHoldSeverity      = @('Medium', 'High', 'Critical', 'Never')
+}
+
+# Ranks used to compare severities. Unknown is a finding with no score and no vendor rating.
+$script:DATSeverityRank = @{ None = 0; Unknown = 0; Low = 1; Medium = 2; High = 3; Critical = 4; Never = 99 }
+
+# Override for the current build (set by Start-DATModelProcessing), results for the current build,
+# and the flag a threat sets when the policy is to stop the whole build.
+$script:DATSecuritySettingsOverride = $null
+$script:DATSecurityResults = [System.Collections.Generic.List[object]]::new()
+$script:DATSecurityStopBuild = $false
+
+# Links an INF driver to its NVD CPE product, for the direct NVD lookup used when the DAT advisory
+# feed is not available. An entry matches an INF whose Class matches Class and whose Provider matches
+# Provider or whose hardware IDs carry one of VendorIds. Transform converts the INF DriverVer into the
+# version NVD records use; a converted version gives Medium confidence (warn, hold only if KEV-listed).
+# Product names were checked against the NVD CPE dictionary and recent CVE records. The backend feed
+# carries the maintained table; this list covers the most common driver families until it is live.
+$script:DATCveProductMap = @(
+    @{ Name = 'Intel Graphics Driver'; Cpe = 'cpe:2.3:a:intel:graphics_driver'; Class = '^Display$'; Provider = '^Intel'; VendorIds = @('VEN_8086'); Transform = 'None'; Confidence = 'High' },
+    @{ Name = 'Intel Graphics Drivers'; Cpe = 'cpe:2.3:a:intel:graphics_drivers'; Class = '^Display$'; Provider = '^Intel'; VendorIds = @('VEN_8086'); Transform = 'None'; Confidence = 'High' },
+    @{ Name = 'NVIDIA GPU Display Driver'; Cpe = 'cpe:2.3:a:nvidia:gpu_display_driver'; Class = '^Display$'; Provider = '^NVIDIA'; VendorIds = @('VEN_10DE'); Transform = 'NvidiaInf'; Confidence = 'Medium' }
+)
+
+$script:DATNvdLastRequest = [datetime]::MinValue
+
+function ConvertTo-DATSecurityBool {
+    # Settings arrive as registry DWORDs, JSON booleans or strings; returns $null when not a switch value
+    param ($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [bool]) { return $Value }
+    $text = "$Value".Trim()
+    if ($text -in @('1', 'true', 'True', 'TRUE', 'yes', 'on')) { return $true }
+    if ($text -in @('0', 'false', 'False', 'FALSE', 'no', 'off')) { return $false }
+    return $null
+}
+
+function ConvertTo-DATSecuritySettingValue {
+    # Normalises one setting to its type, or returns $null when the value is not valid for it
+    param (
+        [Parameter(Mandatory)][string]$Name,
+        $Value
+    )
+    if ($null -eq $Value) { return $null }
+    $default = $script:DATSecurityDefaults[$Name]
+    if ($default -is [bool]) { return (ConvertTo-DATSecurityBool -Value $Value) }
+    if ($default -is [int]) {
+        $n = 0
+        if ([int]::TryParse("$Value", [ref]$n) -and $n -ge 1 -and $n -le 720) { return $n }
+        return $null
+    }
+    $choices = $script:DATSecurityChoices[$Name]
+    if ($choices) {
+        $match = @($choices | Where-Object { $_ -eq "$Value".Trim() })
+        if ($match.Count -gt 0) { return $match[0] }
+        return $null
+    }
+    return "$Value"
+}
+
+function ConvertTo-DATSecurityOverride {
+    <#
+    .SYNOPSIS
+        Turns a Security block (a BuildConfig object or a hashtable) into a hashtable of valid settings.
+    .DESCRIPTION
+        Unknown names and invalid values are left out, so a hand-edited build config cannot switch a
+        check off by mistake: anything not given falls back to the saved settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param ($InputObject)
+
+    $result = @{}
+    if ($null -eq $InputObject) { return $result }
+    $pairs = if ($InputObject -is [System.Collections.IDictionary]) {
+        foreach ($k in $InputObject.Keys) { [pscustomobject]@{ Name = "$k"; Value = $InputObject[$k] } }
+    } else {
+        foreach ($p in $InputObject.PSObject.Properties) { [pscustomobject]@{ Name = $p.Name; Value = $p.Value } }
+    }
+    foreach ($pair in $pairs) {
+        $key = @($script:DATSecurityDefaults.Keys | Where-Object { $_ -eq $pair.Name })
+        if ($key.Count -eq 0) { continue }
+        $value = ConvertTo-DATSecuritySettingValue -Name $key[0] -Value $pair.Value
+        if ($null -ne $value) { $result[$key[0]] = $value }
+    }
+    return $result
+}
+
+function Get-DATSecuritySettings {
+    <#
+    .SYNOPSIS
+        Returns the security scanning settings in effect: defaults, then the saved registry values,
+        then the override for the current build.
+    .PARAMETER SavedOnly
+        Ignores the build override and returns only what is saved (used by Settings and the export).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param ([switch]$SavedOnly)
+
+    $settings = [ordered]@{}
+    foreach ($k in $script:DATSecurityDefaults.Keys) { $settings[$k] = $script:DATSecurityDefaults[$k] }
+
+    $reg = Get-ItemProperty -Path $global:RegPath -ErrorAction SilentlyContinue
+    if ($reg) {
+        foreach ($k in @($settings.Keys)) {
+            $prop = $reg.PSObject.Properties["Security$k"]
+            if ($null -eq $prop) { continue }
+            $value = ConvertTo-DATSecuritySettingValue -Name $k -Value $prop.Value
+            if ($null -ne $value) { $settings[$k] = $value }
+        }
+    }
+
+    if (-not $SavedOnly -and $script:DATSecuritySettingsOverride -is [hashtable]) {
+        foreach ($k in $script:DATSecuritySettingsOverride.Keys) {
+            if ($settings.Contains($k)) { $settings[$k] = $script:DATSecuritySettingsOverride[$k] }
+        }
+    }
+
+    $settings['NvdApiKeySet'] = ($reg -and -not [string]::IsNullOrEmpty([string]$reg.SecurityNvdApiKey))
+    return [pscustomobject]$settings
+}
+
+function Set-DATSecuritySettings {
+    <#
+    .SYNOPSIS
+        Saves security scanning settings to the registry. Only the names given are changed.
+    .PARAMETER Settings
+        Hashtable of setting names (as in Get-DATSecuritySettings) and values.
+    .PARAMETER NvdApiKey
+        NVD API key, stored DPAPI-encrypted. An empty string removes the stored key.
+    #>
+    [CmdletBinding()]
+    param (
+        [hashtable]$Settings = @{},
+        [AllowEmptyString()][AllowNull()][string]$NvdApiKey
+    )
+
+    $valid = ConvertTo-DATSecurityOverride -InputObject $Settings
+    foreach ($k in $valid.Keys) {
+        $value = $valid[$k]
+        if ($value -is [bool]) {
+            Set-DATRegistryValue -Name "Security$k" -Value ([int]$value) -Type DWord
+        } elseif ($value -is [int]) {
+            Set-DATRegistryValue -Name "Security$k" -Value $value -Type DWord
+        } else {
+            Set-DATRegistryValue -Name "Security$k" -Value "$value" -Type String
+        }
+    }
+    foreach ($k in $Settings.Keys) {
+        if (-not $valid.ContainsKey("$k")) {
+            Write-DATLogEntry -Value "[Security] Setting '$k' was not saved: the name or value is not valid" -Severity 2
+        }
+    }
+
+    if ($PSBoundParameters.ContainsKey('NvdApiKey')) {
+        if ([string]::IsNullOrWhiteSpace($NvdApiKey)) {
+            Remove-ItemProperty -Path $global:RegPath -Name 'SecurityNvdApiKey' -ErrorAction SilentlyContinue
+        } else {
+            $secure = ConvertTo-SecureString -String $NvdApiKey.Trim() -AsPlainText -Force
+            Set-DATRegistryValue -Name 'SecurityNvdApiKey' -Value (ConvertFrom-SecureString -SecureString $secure) -Type String
+        }
+    }
+}
+
+function Get-DATNvdApiKey {
+    # Decrypts the stored NVD API key; returns '' when none is stored or it cannot be decrypted (a key
+    # saved by another account, such as a UI user's key read by a SYSTEM scheduled task)
+    $blob = (Get-ItemProperty -Path $global:RegPath -Name 'SecurityNvdApiKey' -ErrorAction SilentlyContinue).SecurityNvdApiKey
+    if ([string]::IsNullOrEmpty($blob)) { return '' }
+    try {
+        $ss = ConvertTo-SecureString -String $blob -ErrorAction Stop
+        $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($ss)
+        try { return [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr) }
+        finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+    } catch {
+        Write-DATLogEntry -Value "[Security] The stored NVD API key could not be decrypted by this account -- NVD is queried without a key (slower)" -Severity 2
+        return ''
+    }
+}
+
+function Get-DATSecurityDataDirectory {
+    # Cache for advisory data (DAT feed, NVD, CISA KEV); kept outside Temp so it survives temp cleanup
+    $dir = Join-Path $global:ScriptDirectory 'Data\Security'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
+    return $dir
+}
+
+#region Security -- Microsoft Defender
+
+function Get-DATDefenderCommandPath {
+    <#
+    .SYNOPSIS
+        Returns the newest MpCmdRun.exe: the platform folder under ProgramData first, then Program Files.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param ()
+
+    $platformRoot = Join-Path $env:ProgramData 'Microsoft\Windows Defender\Platform'
+    if (Test-Path -LiteralPath $platformRoot) {
+        $folders = @(Get-ChildItem -LiteralPath $platformRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $v = $null
+            # Folder names are versions, some with a suffix such as 4.18.25070.5-0
+            if ([version]::TryParse(($_.Name -replace '-.*$', ''), [ref]$v)) { [pscustomobject]@{ Version = $v; Path = $_.FullName } }
+        } | Sort-Object -Property Version -Descending)
+        foreach ($f in $folders) {
+            $exe = Join-Path $f.Path 'MpCmdRun.exe'
+            if (Test-Path -LiteralPath $exe) { return $exe }
+        }
+    }
+    $fallback = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+    if (Test-Path -LiteralPath $fallback) { return $fallback }
+    return ''
+}
+
+function Get-DATDefenderStatus {
+    <#
+    .SYNOPSIS
+        Reports whether Microsoft Defender Antivirus can scan on this machine, its running mode and the
+        age of its security intelligence.
+    .DESCRIPTION
+        Active (Normal) and passive modes (Passive Mode, EDR Block Mode, SxS Passive Mode) all scan
+        files on demand and report detections; passive mode only stops Defender remediating them,
+        which this tool never asks for. Disabled, missing or a stopped service means no scan.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param ()
+
+    $status = [ordered]@{
+        Available            = $false
+        CommandPath          = Get-DATDefenderCommandPath
+        RunningMode          = 'Unknown'
+        SignatureVersion     = ''
+        SignatureLastUpdated = $null
+        SignatureAgeHours    = $null
+        Message              = ''
+    }
+
+    $mp = $null
+    if (Get-Command -Name 'Get-MpComputerStatus' -ErrorAction SilentlyContinue) {
+        try { $mp = Get-MpComputerStatus -ErrorAction Stop } catch { $status.Message = "Get-MpComputerStatus failed: $($_.Exception.Message)" }
+    }
+    if ($mp) {
+        if (-not [string]::IsNullOrEmpty([string]$mp.AMRunningMode)) { $status.RunningMode = [string]$mp.AMRunningMode }
+        $status.SignatureVersion = [string]$mp.AntivirusSignatureVersion
+        if ($mp.AntivirusSignatureLastUpdated) {
+            $status.SignatureLastUpdated = [datetime]$mp.AntivirusSignatureLastUpdated
+            $status.SignatureAgeHours = [math]::Round(((Get-Date) - $status.SignatureLastUpdated).TotalHours, 1)
+        }
+    }
+
+    if ([string]::IsNullOrEmpty($status.CommandPath)) {
+        $status.Message = 'Microsoft Defender Antivirus is not installed (MpCmdRun.exe not found)'
+    } elseif ($mp -and $mp.AMServiceEnabled -eq $false) {
+        $status.Message = 'The Microsoft Defender Antivirus service is not running'
+    } elseif ($status.RunningMode -match 'Not running|Disabled') {
+        $status.Message = "Microsoft Defender Antivirus is $($status.RunningMode)"
+    } else {
+        $status.Available = $true
+        if ([string]::IsNullOrEmpty($status.Message)) { $status.Message = "Microsoft Defender Antivirus: $($status.RunningMode)" }
+    }
+    return [pscustomobject]$status
+}
+
+function Invoke-DATDefenderProcess {
+    # Runs MpCmdRun.exe hidden as an external process (like DISM) and returns its exit code and output
+    param (
+        [Parameter(Mandatory)][string]$CommandPath,
+        [Parameter(Mandatory)][string]$Arguments,
+        [int]$TimeoutMinutes = 120
+    )
+    $token = [System.IO.Path]::GetRandomFileName()
+    $stdout = Join-Path ([System.IO.Path]::GetTempPath()) "DAT_mpcmdrun_$token.out"
+    $stderr = Join-Path ([System.IO.Path]::GetTempPath()) "DAT_mpcmdrun_$token.err"
+    try {
+        $proc = Start-Process -FilePath $CommandPath -ArgumentList $Arguments -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ErrorAction Stop
+        # Reading the handle now keeps ExitCode available after the process exits (PowerShell 5.1)
+        $null = $proc.Handle
+        $timedOut = -not $proc.WaitForExit($TimeoutMinutes * 60000)
+        if ($timedOut) {
+            try { $proc.Kill() } catch { }
+        }
+        return [pscustomobject]@{
+            ExitCode = if ($timedOut) { -1 } else { [int]$proc.ExitCode }
+            TimedOut = $timedOut
+            Output   = ([string](Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue)) + ([string](Get-Content -LiteralPath $stderr -Raw -ErrorAction SilentlyContinue))
+        }
+    } finally {
+        Remove-Item -LiteralPath $stdout, $stderr -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function ConvertFrom-DATDefenderScanOutput {
+    <#
+    .SYNOPSIS
+        Reads the MpCmdRun custom scan output: the threats listed (name and affected files) and any
+        error HRESULT. Exit code 2 means a threat or a scan error, so the output decides which.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param (
+        [AllowEmptyString()][string]$Output = '',
+        [int]$ExitCode = 0
+    )
+
+    $threats = [System.Collections.Generic.List[object]]::new()
+    $current = $null
+    $reportedCount = 0
+    $noThreats = $false
+    $errorCode = ''
+    foreach ($line in ($Output -split "`r?`n")) {
+        if ($line -match 'found no threats') { $noThreats = $true; continue }
+        if ($line -match 'found (\d+) threats?') { $reportedCount = [int]$Matches[1]; continue }
+        if ($line -match '^\s*Threat\s*:\s*(.+?)\s*$') {
+            $current = [pscustomobject]@{ Name = $Matches[1]; Resources = [System.Collections.Generic.List[string]]::new() }
+            $threats.Add($current)
+            continue
+        }
+        if ($null -ne $current -and $line -match '^\s*(file|containerfile|process|regkey|regkeyvalue)\s*:\s*(.+?)\s*$') {
+            $current.Resources.Add($Matches[2])
+            continue
+        }
+        if ($line -match 'hr\s*=\s*(0x[0-9A-Fa-f]{8})') { $errorCode = $Matches[1] }
+    }
+
+    $status = if ($threats.Count -gt 0 -or $reportedCount -gt 0) { 'ThreatFound' }
+              elseif ($ExitCode -eq 0) { 'Clean' }
+              elseif ($noThreats -and [string]::IsNullOrEmpty($errorCode)) { 'Clean' }
+              else { 'Error' }
+    return [pscustomobject]@{
+        Status      = $status
+        ThreatCount = if ($reportedCount -gt $threats.Count) { $reportedCount } else { $threats.Count }
+        Threats     = @($threats)
+        ErrorCode   = $errorCode
+    }
+}
+
+function Invoke-DATDefenderSignatureUpdate {
+    <#
+    .SYNOPSIS
+        Updates Defender security intelligence when it is older than MaxAgeHours. Returns $true when
+        intelligence is current (or was updated), $false when it is stale and the update failed.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param ([int]$MaxAgeHours = 24)
+
+    $status = Get-DATDefenderStatus
+    if (-not $status.Available) { return $false }
+    if ($null -ne $status.SignatureAgeHours -and $status.SignatureAgeHours -le $MaxAgeHours) {
+        Write-DATLogEntry -Value "[Security] Defender security intelligence $($status.SignatureVersion) is $($status.SignatureAgeHours) hour(s) old -- no update needed" -Severity 1
+        return $true
+    }
+    Write-DATLogEntry -Value "[Security] Defender security intelligence is older than $MaxAgeHours hour(s) -- updating" -Severity 1
+    Set-DATRegistryValue -Name 'RunningMessage' -Value 'Updating Microsoft Defender security intelligence...' -Type String
+    $result = Invoke-DATDefenderProcess -CommandPath $status.CommandPath -Arguments '-SignatureUpdate' -TimeoutMinutes 15
+    if ($result.ExitCode -eq 0) {
+        $after = Get-DATDefenderStatus
+        Write-DATLogEntry -Value "[Security] Defender security intelligence updated to $($after.SignatureVersion)" -Severity 1
+        return $true
+    }
+    Write-DATLogEntry -Value "[Security] Defender security intelligence update failed (exit code $($result.ExitCode)) -- scanning with the intelligence already installed" -Severity 2
+    return $false
+}
+
+function Invoke-DATDefenderScan {
+    <#
+    .SYNOPSIS
+        Scans a file or folder with Microsoft Defender and reports what it found without remediating.
+    .DESCRIPTION
+        Runs MpCmdRun.exe -Scan -ScanType 3 -File <path> -DisableRemediation. With -DisableRemediation
+        Defender ignores exclusions, scans inside archives, takes no action and lists detections in its
+        output, so the build decides what to do. A scan error is retried once; it is reported as Error,
+        never as a threat. Status is Clean, ThreatFound, Error or Skipped (Defender unavailable).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param (
+        [Parameter(Mandatory)][string]$Path,
+        [int]$TimeoutMinutes = 120
+    )
+
+    $started = Get-Date
+    $status = Get-DATDefenderStatus
+    if (-not $status.Available) {
+        return [pscustomobject]@{ Status = 'Skipped'; ThreatCount = 0; Threats = @(); ExitCode = $null; Message = $status.Message; DurationSeconds = 0 }
+    }
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return [pscustomobject]@{ Status = 'Error'; ThreatCount = 0; Threats = @(); ExitCode = $null; Message = "Path not found: $Path"; DurationSeconds = 0 }
+    }
+
+    # A trailing backslash would escape the closing quote
+    $target = $Path.TrimEnd('\')
+    $arguments = "-Scan -ScanType 3 -File `"$target`" -DisableRemediation"
+    $parsed = $null
+    $run = $null
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        $run = Invoke-DATDefenderProcess -CommandPath $status.CommandPath -Arguments $arguments -TimeoutMinutes $TimeoutMinutes
+        $parsed = ConvertFrom-DATDefenderScanOutput -Output $run.Output -ExitCode $run.ExitCode
+        if ($parsed.Status -ne 'Error' -or $run.TimedOut) { break }
+        Write-DATLogEntry -Value "[Security] Defender scan returned an error (exit code $($run.ExitCode) $($parsed.ErrorCode)) -- retrying once" -Severity 2
+        Start-Sleep -Seconds 10
+    }
+
+    $message = switch ($parsed.Status) {
+        'Clean'       { 'No threats found' }
+        'ThreatFound' { "$($parsed.ThreatCount) threat(s) found: " + (($parsed.Threats | ForEach-Object { $_.Name }) -join ', ') }
+        default       { if ($run.TimedOut) { "Scan did not finish within $TimeoutMinutes minute(s)" } else { "Scan error (exit code $($run.ExitCode) $($parsed.ErrorCode))".Trim() } }
+    }
+    return [pscustomobject]@{
+        Status          = $parsed.Status
+        ThreatCount     = $parsed.ThreatCount
+        Threats         = $parsed.Threats
+        ExitCode        = $run.ExitCode
+        Message         = $message
+        DurationSeconds = [math]::Round(((Get-Date) - $started).TotalSeconds)
+    }
+}
+
+#endregion Security -- Microsoft Defender
+
+#region Security -- CVE check
+
+function Get-DATCvssSeverity {
+    <#
+    .SYNOPSIS
+        Maps a CVSS base score to its severity band (CVSS specification): Low 0.1-3.9, Medium 4.0-6.9,
+        High 7.0-8.9, Critical 9.0-10.0. 0 or no score is None.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param ([double]$Score)
+    if ($Score -ge 9.0) { return 'Critical' }
+    if ($Score -ge 7.0) { return 'High' }
+    if ($Score -ge 4.0) { return 'Medium' }
+    if ($Score -gt 0) { return 'Low' }
+    return 'None'
+}
+
+function Compare-DATDriverVersion {
+    <#
+    .SYNOPSIS
+        Compares two dotted versions numerically, part by part (missing parts count as 0).
+        Returns -1, 0 or 1, or $null when either version is not numeric.
+    #>
+    [CmdletBinding()]
+    param (
+        [AllowEmptyString()][string]$Version,
+        [AllowEmptyString()][string]$Reference
+    )
+    if ([string]::IsNullOrWhiteSpace($Version) -or [string]::IsNullOrWhiteSpace($Reference)) { return $null }
+    $a = @($Version.Trim() -split '\.')
+    $b = @($Reference.Trim() -split '\.')
+    foreach ($part in ($a + $b)) { if ($part -notmatch '^\d{1,18}$') { return $null } }
+    $count = [math]::Max($a.Count, $b.Count)
+    for ($i = 0; $i -lt $count; $i++) {
+        $x = if ($i -lt $a.Count) { [int64]$a[$i] } else { 0 }
+        $y = if ($i -lt $b.Count) { [int64]$b[$i] } else { 0 }
+        if ($x -lt $y) { return -1 }
+        if ($x -gt $y) { return 1 }
+    }
+    return 0
+}
+
+function ConvertTo-DATProductVersion {
+    <#
+    .SYNOPSIS
+        Converts an INF DriverVer version into the version an advisory uses for that product.
+    .DESCRIPTION
+        None: unchanged. NvidiaInf: NVIDIA's INF version 32.0.15.6094 is product version 560.94 (the
+        last five digits of the third and fourth parts). Returns '' when the version cannot be converted.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param (
+        [AllowEmptyString()][string]$Version,
+        [AllowEmptyString()][string]$Transform = 'None'
+    )
+    if ([string]::IsNullOrWhiteSpace($Version)) { return '' }
+    switch ($Transform) {
+        'NvidiaInf' {
+            $parts = @($Version.Trim() -split '\.')
+            if ($parts.Count -ne 4 -or $parts[2] -notmatch '^\d+$' -or $parts[3] -notmatch '^\d{1,4}$') { return '' }
+            $digits = $parts[2] + $parts[3].PadLeft(4, '0')
+            if ($digits.Length -lt 5) { return '' }
+            $digits = $digits.Substring($digits.Length - 5)
+            return ('{0}.{1}' -f [int]$digits.Substring(0, 3), $digits.Substring(3))
+        }
+        default { return $Version.Trim() }
+    }
+}
+
+function Test-DATVersionInRange {
+    <#
+    .SYNOPSIS
+        Tests a version against an advisory range (StartIncluding, StartExcluding, EndIncluding,
+        EndExcluding). Returns $true or $false, or $null when the versions cannot be compared.
+    #>
+    [CmdletBinding()]
+    param (
+        [AllowEmptyString()][string]$Version,
+        [Parameter(Mandatory)]$Range
+    )
+    $bounds = @(
+        @{ Value = [string]$Range.StartIncluding; Test = { param($c) $c -ge 0 } },
+        @{ Value = [string]$Range.StartExcluding; Test = { param($c) $c -gt 0 } },
+        @{ Value = [string]$Range.EndIncluding;   Test = { param($c) $c -le 0 } },
+        @{ Value = [string]$Range.EndExcluding;   Test = { param($c) $c -lt 0 } }
+    )
+    foreach ($b in $bounds) {
+        if ([string]::IsNullOrWhiteSpace($b.Value)) { continue }
+        $c = Compare-DATDriverVersion -Version $Version -Reference $b.Value
+        if ($null -eq $c) { return $null }
+        if (-not (& $b.Test $c)) { return $false }
+    }
+    # Inside every bound given (a range with no bounds covers every version)
+    return $true
+}
+
+function Get-DATDriverInventory {
+    <#
+    .SYNOPSIS
+        Lists the drivers in an extracted package: one entry per INF with its Provider, Class, DriverVer
+        and the PCI/HDAUDIO vendor IDs it binds to. %token% values are resolved from [Strings].
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param ([Parameter(Mandatory)][string]$Path)
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return @() }
+    $root = (Get-Item -LiteralPath $Path).FullName.TrimEnd('\')
+    foreach ($inf in @(Get-ChildItem -LiteralPath $Path -Filter '*.inf' -Recurse -File -ErrorAction SilentlyContinue)) {
+        $text = $null
+        try { $text = Get-Content -LiteralPath $inf.FullName -Raw -ErrorAction Stop } catch { continue }
+        if ([string]::IsNullOrEmpty($text)) { continue }
+
+        $strings = @{}
+        $section = ''
+        $class = ''; $provider = ''; $version = ''; $date = ''
+        foreach ($line in ($text -split "`r?`n")) {
+            $clean = ($line -replace ';.*$', '').Trim()
+            if ($clean -match '^\[(.+)\]$') { $section = $Matches[1].Trim().ToLowerInvariant(); continue }
+            if ($section -eq 'version') {
+                if ($clean -match '^Class\s*=\s*(.+)$') { $class = $Matches[1].Trim().Trim('"') }
+                elseif ($clean -match '^Provider\s*=\s*(.+)$') { $provider = $Matches[1].Trim().Trim('"') }
+                elseif ($clean -match '^DriverVer\s*=\s*(.+)$') {
+                    $parts = $Matches[1] -split ','
+                    $date = $parts[0].Trim()
+                    if ($parts.Count -gt 1) { $version = $parts[1].Trim() }
+                }
+            } elseif ($section -eq 'strings' -and $clean -match '^([^=]+?)\s*=\s*"?(.*?)"?$') {
+                $strings[$Matches[1].Trim()] = $Matches[2]
+            }
+        }
+        if ($provider -match '^%(.+)%$' -and $strings.ContainsKey($Matches[1])) { $provider = $strings[$Matches[1]] }
+        if ($class -match '^%(.+)%$' -and $strings.ContainsKey($Matches[1])) { $class = $strings[$Matches[1]] }
+
+        $vendorIds = @([regex]::Matches($text, '(?i)\\(?:VEN|FUNC_[0-9A-F]{2}&VEN)_([0-9A-F]{4})') |
+            ForEach-Object { 'VEN_' + $_.Groups[1].Value.ToUpperInvariant() } | Sort-Object -Unique)
+
+        $rel = $inf.FullName
+        if ($rel.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { $rel = $rel.Substring($root.Length).TrimStart('\') }
+        $items.Add([pscustomobject]@{
+            Inf       = $inf.Name
+            Path      = $rel
+            Provider  = $provider
+            Class     = $class
+            Version   = $version
+            Date      = $date
+            VendorIds = $vendorIds
+        })
+    }
+    return $items.ToArray()
+}
+
+function Test-DATAdvisoryComponentMatch {
+    # True when an inventory item is the component an advisory (or product map entry) describes
+    param (
+        [Parameter(Mandatory)]$Item,
+        [Parameter(Mandatory)]$Match
+    )
+    $classPattern = [string]$Match.Class
+    $providerPattern = [string]$Match.Provider
+    $infPattern = [string]$Match.Inf
+    if (-not [string]::IsNullOrEmpty($classPattern) -and "$($Item.Class)" -notmatch $classPattern) { return $false }
+    if (-not [string]::IsNullOrEmpty($infPattern) -and "$($Item.Inf)" -notmatch $infPattern) { return $false }
+    $byProvider = -not [string]::IsNullOrEmpty($providerPattern) -and "$($Item.Provider)" -match $providerPattern
+    $byVendor = $false
+    foreach ($v in @($Match.VendorIds)) { if ($v -and @($Item.VendorIds) -contains $v) { $byVendor = $true; break } }
+    if ([string]::IsNullOrEmpty($providerPattern) -and @($Match.VendorIds | Where-Object { $_ }).Count -eq 0) { return $true }
+    return ($byProvider -or $byVendor)
+}
+
+function Invoke-DATSecurityWebRequest {
+    # GET a JSON document through the configured proxy
+    param (
+        [Parameter(Mandatory)][string]$Uri,
+        [hashtable]$Headers = @{},
+        [int]$TimeoutSec = 120
+    )
+    $proxy = Get-DATWebRequestProxy
+    return Invoke-RestMethod -Uri $Uri -Method Get -Headers $Headers -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop @proxy
+}
+
+function Get-DATCachedSecurityData {
+    <#
+    .SYNOPSIS
+        Returns cached advisory data when it is younger than MaxAgeHours, else runs Fetch and caches the
+        result. When the fetch fails, the last cached copy is used whatever its age, so a build keeps
+        working offline. Returns $null when there is neither.
+    #>
+    param (
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][scriptblock]$Fetch,
+        [int]$MaxAgeHours = 24
+    )
+    $file = Join-Path (Get-DATSecurityDataDirectory) "$Name.json"
+    $cached = $null
+    if (Test-Path -LiteralPath $file) {
+        try { $cached = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { $cached = $null }
+    }
+    if ($cached -and $cached.FetchedUtc) {
+        $age = ((Get-Date).ToUniversalTime() - ([datetime]$cached.FetchedUtc).ToUniversalTime()).TotalHours
+        if ($age -lt $MaxAgeHours) { return $cached.Data }
+    }
+    try {
+        # @() keeps a one-item result an array; the cache always holds a list
+        $data = @(& $Fetch)
+        $wrapper = [ordered]@{ FetchedUtc = (Get-Date).ToUniversalTime().ToString('o'); Data = $data }
+        $wrapper | ConvertTo-Json -Depth 12 -Compress | Set-Content -LiteralPath $file -Encoding UTF8 -Force
+        return ((Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).Data)
+    } catch {
+        if ($cached) {
+            Write-DATLogEntry -Value "[Security] Could not refresh $Name ($($_.Exception.Message)) -- using the copy from $($cached.FetchedUtc)" -Severity 2
+            return $cached.Data
+        }
+        Write-DATLogEntry -Value "[Security] Could not download $Name and no cached copy exists: $($_.Exception.Message)" -Severity 2
+        return $null
+    }
+}
+
+function Get-DATKevCatalog {
+    <#
+    .SYNOPSIS
+        Returns the CVE IDs in CISA's Known Exploited Vulnerabilities catalog, as a case-insensitive set.
+    #>
+    [CmdletBinding()]
+    param ([switch]$Force)
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $maxAge = if ($Force) { 0 } else { 24 }
+    $ids = Get-DATCachedSecurityData -Name 'cisa-kev' -MaxAgeHours $maxAge -Fetch {
+        $kev = Invoke-DATSecurityWebRequest -Uri 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
+        @($kev.vulnerabilities | ForEach-Object { [string]$_.cveID } | Where-Object { $_ })
+    }
+    foreach ($id in @($ids)) { if ($id) { [void]$set.Add([string]$id) } }
+    return ,$set
+}
+
+function Get-DATCveFeedAdvisories {
+    <#
+    .SYNOPSIS
+        Returns the advisories from the DAT advisory feed (endpoints.cveFeed in DATAPIConfig.json), or
+        $null while that endpoint is not published.
+    .DESCRIPTION
+        The feed is built by the DAT backend from OEM security bulletins, NVD (through the maintained
+        CPE mapping table) and CISA KEV. Each advisory carries Id, Cves, Source (OEM or NVD), Kind
+        (Driver or BIOS), Title, Url, Match (Class, Provider, VendorIds, Inf patterns) and Transform for
+        drivers, Oem and Models for BIOS, Ranges, FixedVersion, Score, CvssVersion, ScoreSource,
+        Severity, Kev, Epss and Confidence.
+    #>
+    [CmdletBinding()]
+    param ([switch]$Force)
+    $config = Get-DATTelemetryConfig
+    if ($null -eq $config -or [string]::IsNullOrEmpty($config.apiBaseUrl)) { return $null }
+    if ($null -eq $config.endpoints -or -not $config.endpoints.PSObject.Properties['cveFeed']) { return $null }
+    $path = [string]$config.endpoints.cveFeed
+    if ([string]::IsNullOrWhiteSpace($path)) { return $null }
+    $uri = if ($path -match '^https://') { $path } else { "$(([string]$config.apiBaseUrl).TrimEnd('/'))/$($path.TrimStart('/'))" }
+    $maxAge = if ($Force) { 0 } else { 24 }
+    $data = Get-DATCachedSecurityData -Name 'dat-advisory-feed' -MaxAgeHours $maxAge -Fetch {
+        $feed = Invoke-DATSecurityWebRequest -Uri $uri
+        @($feed.advisories)
+    }
+    if ($null -eq $data -and -not (Test-Path -LiteralPath (Join-Path (Get-DATSecurityDataDirectory) 'dat-advisory-feed.json'))) { return $null }
+    # The comma keeps an empty or one-item feed an array, so it is not mistaken for no feed
+    return ,@($data | Where-Object { $null -ne $_ })
+}
+
+function Get-DATSecurityDataStatus {
+    <#
+    .SYNOPSIS
+        Reports when each advisory source was last downloaded, for the Settings page.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param ()
+    $dir = Get-DATSecurityDataDirectory
+    $sources = @(
+        @{ Name = 'DAT advisory feed'; File = 'dat-advisory-feed.json' },
+        @{ Name = 'CISA KEV'; File = 'cisa-kev.json' }
+    )
+    foreach ($p in $script:DATCveProductMap) {
+        $sources += @{ Name = "NVD: $($p.Name)"; File = 'nvd-' + (($p.Cpe -replace '^cpe:2\.3:a:', '') -replace '[^A-Za-z0-9_.-]', '_') + '.json' }
+    }
+    foreach ($src in $sources) {
+        $path = Join-Path $dir $src.File
+        $fetched = $null
+        $count = 0
+        if (Test-Path -LiteralPath $path) {
+            try {
+                $c = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+                $fetched = ([datetime]$c.FetchedUtc).ToLocalTime()
+                $count = @($c.Data | Where-Object { $null -ne $_ }).Count
+            } catch { }
+        }
+        [pscustomobject]@{ Source = $src.Name; LastUpdated = $fetched; Records = $count }
+    }
+}
+
+function Invoke-DATSecurityDataRefresh {
+    <#
+    .SYNOPSIS
+        Brings the cached advisory data up to date for the sources switched on in Settings: the DAT
+        advisory feed, the CISA KEV catalog and, while the feed is not published, the NVD products in
+        the CPE map. Returns when each source was last downloaded.
+    .DESCRIPTION
+        Without -Force only data older than the 24-hour cache is downloaded (the refresh at launch).
+        -Force downloads all of it again now (Settings, Refresh now). A source that cannot be reached
+        keeps its last copy, and the failure is logged.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param ([switch]$Force)
+    $s = Get-DATSecuritySettings -SavedOnly
+    if ($s.CveSourceKev) { $null = Get-DATKevCatalog -Force:$Force }
+    $feed = $null
+    if ($s.CveSourceOem -or $s.CveSourceNvd) { $feed = Get-DATCveFeedAdvisories -Force:$Force }
+    # Without the feed, builds check drivers against NVD directly. Fetching the products now spares a
+    # build the wait that NVD's rate limit imposes.
+    if ($null -eq $feed -and $s.CveSourceNvd) {
+        $apiKey = Get-DATNvdApiKey
+        foreach ($product in $script:DATCveProductMap) {
+            $null = Get-DATNvdAdvisories -Product $product -ApiKey $apiKey -Force:$Force
+        }
+    }
+    return @(Get-DATSecurityDataStatus)
+}
+
+function Get-DATNvdCveScore {
+    # Picks the CVSS score from NVD metrics: v4.0, then v3.1, then v3.0; NVD's own (Primary) before the CNA's
+    param ($Metrics)
+    if ($null -eq $Metrics) { return $null }
+    foreach ($key in @('cvssMetricV40', 'cvssMetricV31', 'cvssMetricV30')) {
+        $prop = $Metrics.PSObject.Properties[$key]
+        if ($null -eq $prop) { continue }
+        $list = @($prop.Value | Where-Object { $_ })
+        if ($list.Count -eq 0) { continue }
+        $pick = @($list | Where-Object { $_.type -eq 'Primary' })
+        $source = 'NVD'
+        if ($pick.Count -eq 0) { $pick = $list; $source = 'CNA' }
+        return [pscustomobject]@{ Score = [double]$pick[0].cvssData.baseScore; Version = [string]$pick[0].cvssData.version; Source = $source }
+    }
+    return $null
+}
+
+function ConvertFrom-DATNvdCve {
+    <#
+    .SYNOPSIS
+        Converts NVD API 2.0 CVE records into advisories for one CPE product (vulnerable matches only,
+        Windows or any platform).
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]$Vulnerabilities,
+        [Parameter(Mandatory)][hashtable]$Product
+    )
+    $prefix = "$($Product.Cpe):"
+    foreach ($v in @($Vulnerabilities)) {
+        $cve = $v.cve
+        if ($null -eq $cve -or [string]$cve.vulnStatus -eq 'Rejected') { continue }
+        $ranges = [System.Collections.Generic.List[object]]::new()
+        foreach ($config in @($cve.configurations)) {
+            foreach ($node in @($config.nodes)) {
+                foreach ($m in @($node.cpeMatch)) {
+                    if (-not $m.vulnerable) { continue }
+                    $criteria = [string]$m.criteria
+                    if (-not $criteria.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $fields = $criteria -split ':'
+                    # target_sw is the 11th field; ranges for Linux or other platforms do not apply
+                    if ($fields.Count -gt 10 -and $fields[10] -notin @('*', '-', 'windows')) { continue }
+                    $range = [ordered]@{
+                        StartIncluding = [string]$m.versionStartIncluding
+                        StartExcluding = [string]$m.versionStartExcluding
+                        EndIncluding   = [string]$m.versionEndIncluding
+                        EndExcluding   = [string]$m.versionEndExcluding
+                    }
+                    if ($fields.Count -gt 5 -and $fields[5] -notin @('*', '-')) {
+                        $range.StartIncluding = $fields[5]; $range.EndIncluding = $fields[5]
+                    }
+                    $ranges.Add([pscustomobject]$range)
+                }
+            }
+        }
+        if ($ranges.Count -eq 0) { continue }
+        $score = Get-DATNvdCveScore -Metrics $cve.metrics
+        $desc = @($cve.descriptions | Where-Object { $_.lang -eq 'en' } | ForEach-Object { [string]$_.value })
+        $title = if ($desc.Count -gt 0) { $desc[0] } else { '' }
+        if ($title.Length -gt 240) { $title = $title.Substring(0, 237) + '...' }
+        [pscustomobject]@{
+            Id          = [string]$cve.id
+            Cves        = @([string]$cve.id)
+            Source      = 'NVD'
+            Kind        = 'Driver'
+            Product     = $Product.Name
+            Title       = $title
+            Url         = "https://nvd.nist.gov/vuln/detail/$($cve.id)"
+            Match       = [pscustomobject]@{ Class = $Product.Class; Provider = $Product.Provider; VendorIds = @($Product.VendorIds) }
+            Transform   = $Product.Transform
+            Ranges      = $ranges.ToArray()
+            FixedVersion = ''
+            Score       = if ($score) { $score.Score } else { 0 }
+            CvssVersion = if ($score) { $score.Version } else { '' }
+            ScoreSource = if ($score) { $score.Source } else { '' }
+            Severity    = ''
+            Kev         = -not [string]::IsNullOrEmpty([string]$cve.cisaExploitAdd)
+            Confidence  = $Product.Confidence
+        }
+    }
+}
+
+function Get-DATNvdAdvisories {
+    <#
+    .SYNOPSIS
+        Downloads the CVEs NVD lists for one CPE product (cached for 24 hours) and returns them as
+        advisories. Requests are spaced to NVD's rate limit: 5 per 30 seconds, or 50 with an API key.
+        -Force downloads them again whatever the age of the cached copy.
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][hashtable]$Product,
+        [AllowEmptyString()][string]$ApiKey = '',
+        [switch]$Force
+    )
+    $cacheName = 'nvd-' + (($Product.Cpe -replace '^cpe:2\.3:a:', '') -replace '[^A-Za-z0-9_.-]', '_')
+    $maxAge = if ($Force) { 0 } else { 24 }
+    $records = Get-DATCachedSecurityData -Name $cacheName -MaxAgeHours $maxAge -Fetch {
+        $all = [System.Collections.Generic.List[object]]::new()
+        $start = 0
+        $headers = @{}
+        if (-not [string]::IsNullOrEmpty($ApiKey)) { $headers['apiKey'] = $ApiKey }
+        $spacing = if ($headers.Count -gt 0) { 700 } else { 6500 }
+        do {
+            $elapsed = ((Get-Date) - $script:DATNvdLastRequest).TotalMilliseconds
+            $wait = if ($elapsed -ge $spacing) { 0 } else { [int]($spacing - $elapsed) }
+            if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
+            $uri = "https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=$([uri]::EscapeDataString($Product.Cpe))&resultsPerPage=2000&startIndex=$start"
+            $page = Invoke-DATSecurityWebRequest -Uri $uri -Headers $headers
+            $script:DATNvdLastRequest = Get-Date
+            foreach ($a in @(ConvertFrom-DATNvdCve -Vulnerabilities $page.vulnerabilities -Product $Product)) { $all.Add($a) }
+            $start += [int]$page.resultsPerPage
+        } while ([int]$page.resultsPerPage -gt 0 -and $start -lt [int]$page.totalResults)
+        $all.ToArray()
+    }
+    return @($records | Where-Object { $null -ne $_ })
+}
+
+function Find-DATCveMatches {
+    <#
+    .SYNOPSIS
+        Matches advisories against a driver inventory or a BIOS version and returns one finding per
+        advisory and affected component version.
+    .DESCRIPTION
+        A version inside an advisory range is affected. A version that cannot be compared (or
+        converted) is reported with Low confidence, which never warns or holds. KEV marks a finding when
+        the advisory says so or one of its CVEs is in the KEV set.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param (
+        [object[]]$Inventory = @(),
+        [object[]]$Advisories = @(),
+        $KevSet,
+        [AllowEmptyString()][string]$BiosOEM = '',
+        [AllowEmptyString()][string]$BiosModel = '',
+        [AllowEmptyString()][string]$BiosVersion = ''
+    )
+
+    $findings = [ordered]@{}
+    foreach ($adv in @($Advisories)) {
+        if ($null -eq $adv) { continue }
+        $targets = @()
+        if ("$($adv.Kind)" -eq 'BIOS') {
+            if ([string]::IsNullOrEmpty($BiosOEM) -or "$($adv.Oem)" -ne $BiosOEM) { continue }
+            $models = @($adv.Models | Where-Object { $_ })
+            if ($models.Count -gt 0 -and -not @($models | Where-Object { "$_" -eq $BiosModel }).Count) { continue }
+            $targets = @([pscustomobject]@{ Component = "$BiosOEM $BiosModel BIOS"; Inf = ''; Version = $BiosVersion; Count = 1 })
+        } else {
+            if (@($Inventory).Count -eq 0 -or $null -eq $adv.Match) { continue }
+            $matched = @($Inventory | Where-Object { Test-DATAdvisoryComponentMatch -Item $_ -Match $adv.Match })
+            if ($matched.Count -eq 0) { continue }
+            # One target per distinct version of the component
+            $targets = @($matched | Group-Object -Property Version | ForEach-Object {
+                $first = $_.Group[0]
+                $name = if ($adv.Product) { [string]$adv.Product } else { "$($first.Provider) $($first.Class)".Trim() }
+                [pscustomobject]@{ Component = $name; Inf = $first.Inf; Version = [string]$first.Version; Count = $_.Count }
+            })
+        }
+
+        foreach ($t in $targets) {
+            $checked = if ("$($adv.Kind)" -eq 'BIOS') { $t.Version } else { ConvertTo-DATProductVersion -Version $t.Version -Transform ([string]$adv.Transform) }
+            $affected = $false
+            $unknown = [string]::IsNullOrEmpty($checked)
+            if (-not $unknown) {
+                $ranges = @($adv.Ranges | Where-Object { $_ })
+                if ($ranges.Count -eq 0 -and $adv.FixedVersion) { $ranges = @([pscustomobject]@{ EndExcluding = [string]$adv.FixedVersion }) }
+                foreach ($r in $ranges) {
+                    $inRange = Test-DATVersionInRange -Version $checked -Range $r
+                    if ($null -eq $inRange) { $unknown = $true }
+                    elseif ($inRange) { $affected = $true; break }
+                }
+            }
+            if (-not $affected -and -not $unknown) { continue }
+
+            $kev = [bool]$adv.Kev
+            if (-not $kev -and $KevSet) { foreach ($c in @($adv.Cves) + @($adv.Id)) { if ($c -and $KevSet.Contains([string]$c)) { $kev = $true; break } } }
+            $score = 0.0
+            if ($adv.Score) { [void][double]::TryParse("$($adv.Score)", [ref]$score) }
+            $severity = if ($score -gt 0) { Get-DATCvssSeverity -Score $score }
+                        elseif ("$($adv.Severity)" -in @('Low', 'Medium', 'High', 'Critical')) { [string]$adv.Severity }
+                        else { 'Unknown' }
+            $confidence = if ($affected) { if ($adv.Confidence) { [string]$adv.Confidence } else { 'High' } } else { 'Low' }
+
+            $key = "$($adv.Id)|$($t.Component)|$($t.Version)"
+            if ($findings.Contains($key)) { continue }
+            $findings[$key] = [pscustomobject]@{
+                Id           = [string]$adv.Id
+                Source       = [string]$adv.Source
+                Kind         = if ($adv.Kind) { [string]$adv.Kind } else { 'Driver' }
+                Component    = $t.Component
+                Inf          = $t.Inf
+                InfCount     = $t.Count
+                Version      = $t.Version
+                FixedVersion = [string]$adv.FixedVersion
+                Score        = $score
+                CvssVersion  = [string]$adv.CvssVersion
+                ScoreSource  = [string]$adv.ScoreSource
+                Severity     = $severity
+                Kev          = $kev
+                Epss         = $adv.Epss
+                Confidence   = $confidence
+                Title        = [string]$adv.Title
+                Url          = [string]$adv.Url
+                Outcome      = ''
+            }
+        }
+    }
+    return @($findings.Values)
+}
+
+function Get-DATCveFindingOutcome {
+    <#
+    .SYNOPSIS
+        Applies the warn / hold policy to one finding: Info, Warn or Hold.
+    .DESCRIPTION
+        Low confidence is always Info. A KEV-listed finding is held when that setting is on. At or above
+        the hold severity, a High-confidence finding is held and a Medium-confidence one warns. At or
+        above the warn severity it warns. Anything else is Info.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param (
+        [Parameter(Mandatory)]$Finding,
+        [Parameter(Mandatory)]$Settings
+    )
+    if ("$($Finding.Confidence)" -eq 'Low') { return 'Info' }
+    if ($Finding.Kev -and $Settings.CveHoldOnKev) { return 'Hold' }
+    $rank = $script:DATSeverityRank["$($Finding.Severity)"]
+    if ($null -eq $rank) { $rank = 0 }
+    $holdRank = $script:DATSeverityRank["$($Settings.CveHoldSeverity)"]
+    $warnRank = $script:DATSeverityRank["$($Settings.CveWarnSeverity)"]
+    if ($rank -gt 0 -and $rank -ge $holdRank) {
+        if ("$($Finding.Confidence)" -eq 'High') { return 'Hold' }
+        return 'Warn'
+    }
+    if ($rank -gt 0 -and $rank -ge $warnRank) { return 'Warn' }
+    return 'Info'
+}
+
+function Invoke-DATCveCheck {
+    <#
+    .SYNOPSIS
+        Checks an extracted driver package (Path) or a BIOS version against known vulnerabilities and
+        returns the findings and the outcome: Clean, Info, Warn or Hold.
+    .DESCRIPTION
+        Advisories come from the DAT advisory feed when it is published (OEM bulletins, and NVD through
+        the maintained mapping table). Without the feed, drivers are checked directly against NVD for
+        the products in the local mapping table. CISA KEV marks exploited CVEs. Each source can be
+        switched off in Settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param (
+        [AllowEmptyString()][string]$Path = '',
+        [AllowEmptyString()][string]$BiosOEM = '',
+        [AllowEmptyString()][string]$BiosModel = '',
+        [AllowEmptyString()][string]$BiosVersion = '',
+        $Settings = (Get-DATSecuritySettings)
+    )
+
+    $isBios = -not [string]::IsNullOrEmpty($BiosOEM)
+    $sourcesUsed = [System.Collections.Generic.List[string]]::new()
+    $notes = [System.Collections.Generic.List[string]]::new()
+    $inventory = @()
+    if (-not $isBios) { $inventory = @(Get-DATDriverInventory -Path $Path) }
+
+    $kevSet = $null
+    if ($Settings.CveSourceKev) {
+        $kevSet = Get-DATKevCatalog
+        if ($kevSet.Count -gt 0) { $sourcesUsed.Add('CISA KEV') } else { $notes.Add('CISA KEV catalog unavailable') }
+    }
+
+    $advisories = [System.Collections.Generic.List[object]]::new()
+    $feed = $null
+    if ($Settings.CveSourceOem -or $Settings.CveSourceNvd) { $feed = Get-DATCveFeedAdvisories }
+    if ($null -ne $feed) {
+        foreach ($a in @($feed)) {
+            if ($null -eq $a) { continue }
+            if ("$($a.Source)" -eq 'OEM' -and -not $Settings.CveSourceOem) { continue }
+            if ("$($a.Source)" -ne 'OEM' -and -not $Settings.CveSourceNvd) { continue }
+            $advisories.Add($a)
+        }
+        $sourcesUsed.Add('DAT advisory feed')
+    } else {
+        if ($Settings.CveSourceOem) { $notes.Add('OEM security bulletins need the DAT advisory feed, which is not available -- not checked') }
+        if ($Settings.CveSourceNvd -and -not $isBios) {
+            $apiKey = Get-DATNvdApiKey
+            foreach ($product in $script:DATCveProductMap) {
+                if (-not @($inventory | Where-Object { Test-DATAdvisoryComponentMatch -Item $_ -Match $product }).Count) { continue }
+                Set-DATRegistryValue -Name 'RunningMessage' -Value "Checking NVD for $($product.Name) vulnerabilities..." -Type String
+                foreach ($a in @(Get-DATNvdAdvisories -Product $product -ApiKey $apiKey)) { if ($a) { $advisories.Add($a) } }
+            }
+            $sourcesUsed.Add('NVD')
+        }
+    }
+
+    $findings = @(Find-DATCveMatches -Inventory $inventory -Advisories $advisories.ToArray() -KevSet $kevSet `
+        -BiosOEM $BiosOEM -BiosModel $BiosModel -BiosVersion $BiosVersion)
+    $order = @{ Clean = 0; Info = 1; Warn = 2; Hold = 3 }
+    $outcome = 'Clean'
+    foreach ($f in $findings) {
+        $f.Outcome = Get-DATCveFindingOutcome -Finding $f -Settings $Settings
+        if ($order[$f.Outcome] -gt $order[$outcome]) { $outcome = $f.Outcome }
+    }
+    $severityOrder = @{ Critical = 0; High = 1; Medium = 2; Low = 3; Unknown = 4; None = 5 }
+    $findings = @($findings | Sort-Object -Property @{ Expression = { $order[$_.Outcome] }; Descending = $true }, @{ Expression = { $severityOrder[$_.Severity] } }, Id)
+
+    return [pscustomobject]@{
+        Outcome        = $outcome
+        Findings       = $findings
+        ComponentCount = if ($isBios) { 1 } else { @($inventory).Count }
+        AdvisoryCount  = $advisories.Count
+        SourcesUsed    = $sourcesUsed.ToArray()
+        Notes          = $notes.ToArray()
+    }
+}
+
+#endregion Security -- CVE check
+
+#region Security -- build step
+
+function Initialize-DATSecurityScan {
+    <#
+    .SYNOPSIS
+        Prepares the security checks for a build: applies the build's override, clears the previous
+        build's results, logs the settings in effect, reports Defender's state and updates its security
+        intelligence when it is older than the configured age.
+    #>
+    [CmdletBinding()]
+    param ([hashtable]$Override)
+
+    $script:DATSecuritySettingsOverride = if ($Override) { ConvertTo-DATSecurityOverride -InputObject $Override } else { $null }
+    $script:DATSecurityResults = [System.Collections.Generic.List[object]]::new()
+    $script:DATSecurityStopBuild = $false
+    Publish-DATSecurityResultSummary
+
+    $s = Get-DATSecuritySettings
+    $overrideNote = if ($script:DATSecuritySettingsOverride -and $script:DATSecuritySettingsOverride.Count -gt 0) { " (build override: $(@($script:DATSecuritySettingsOverride.Keys) -join ', '))" } else { '' }
+    Write-DATLogEntry -Value "[Security] Defender scan: $(if ($s.DefenderScanEnabled) { "on, on threat: $($s.DefenderThreatAction)" } else { 'off' }); CVE check: $(if ($s.CveCheckEnabled) { "on, warn from $($s.CveWarnSeverity), hold from $($s.CveHoldSeverity), hold if KEV-listed: $($s.CveHoldOnKev)" } else { 'off' })$overrideNote" -Severity 1
+
+    if ($s.DefenderScanEnabled) {
+        $status = Get-DATDefenderStatus
+        if (-not $status.Available) {
+            Write-DATLogEntry -Value "[Warning] - Defender scanning is on but cannot run: $($status.Message). Downloads will not be scanned in this build." -Severity 2 -UpdateUI
+        } else {
+            Write-DATLogEntry -Value "[Security] $($status.Message); security intelligence $($status.SignatureVersion), $($status.SignatureAgeHours) hour(s) old" -Severity 1
+            if ($s.DefenderUpdateSignatures) { $null = Invoke-DATDefenderSignatureUpdate -MaxAgeHours $s.DefenderMaxSignatureAgeHours }
+        }
+    }
+}
+
+function Publish-DATSecurityResultSummary {
+    <#
+    .SYNOPSIS
+        Writes a compact summary of this build's security results to the registry (SecurityResults,
+        a JSON array), so the UI's Build Progress view can show each item's result while the build
+        runs in another runspace.
+    #>
+    try {
+        $rows = @(@($script:DATSecurityResults) | ForEach-Object {
+            $findings = if ($_.Cve) { @($_.Cve.Findings) } else { @() }
+            [ordered]@{
+                OEM          = [string]$_.OEM
+                Model        = [string]$_.Model
+                OS           = [string]$_.OS
+                Kind         = [string]$_.Kind
+                Outcome      = [string]$_.Outcome
+                Defender     = if ($_.Defender) { [string]$_.Defender.Status } else { 'Off' }
+                Threats      = if ($_.Defender) { [int]$_.Defender.ThreatCount } else { 0 }
+                ScanSeconds  = if ($_.Defender) { [int]$_.Defender.DurationSeconds } else { 0 }
+                Cve          = if ($_.Cve) { 'Checked' } else { 'Off' }
+                Components   = if ($_.Cve) { [int]$_.Cve.ComponentCount } else { 0 }
+                Warn         = @($findings | Where-Object { $_.Outcome -eq 'Warn' }).Count
+                Hold         = @($findings | Where-Object { $_.Outcome -eq 'Hold' }).Count
+                Info         = @($findings | Where-Object { $_.Outcome -eq 'Info' }).Count
+                Findings     = @($findings | Where-Object { $_.Outcome -in @('Warn', 'Hold') } | Select-Object -First 5 | ForEach-Object {
+                    "$($_.Outcome): $($_.Id) $($_.Severity) -- $($_.Component) $($_.Version)"
+                })
+            }
+        })
+        $json = if ($rows.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject ([object[]]$rows) -Depth 4 -Compress }
+        Set-DATRegistryValue -Name 'SecurityResults' -Value $json -Type String
+    } catch {
+        Write-DATLogEntry -Value "[Security] Could not publish the security results: $($_.Exception.Message)" -Severity 2
+    }
+}
+
+function Write-DATSecurityReport {
+    # Writes this build's security results to Logs\DATSecurityReport.json
+    try {
+        $dir = $global:LogDirectory
+        if ([string]::IsNullOrEmpty($dir)) { return }
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
+        $report = [ordered]@{
+            generated  = (Get-Date).ToUniversalTime().ToString('o')
+            toolVersion = "$global:ScriptRelease"
+            results    = @($script:DATSecurityResults)
+        }
+        $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $dir 'DATSecurityReport.json') -Encoding UTF8 -Force
+    } catch {
+        Write-DATLogEntry -Value "[Security] Could not write the security report: $($_.Exception.Message)" -Severity 2
+    }
+}
+
+function Invoke-DATSecurityScanStep {
+    <#
+    .SYNOPSIS
+        Runs the security checks on one downloaded item before it is packaged and acts on the result.
+    .DESCRIPTION
+        1. Defender scan of Path (the extracted driver folder, or the BIOS download). A threat stops
+           the item: the download and the extracted files are deleted, and the method throws. When the
+           policy is StopBuild, the rest of the build is also stopped after this model.
+        2. CVE check of the drivers in Path, or of the BIOS version. The outcome (Clean, Info, Warn,
+           Hold) is returned; Start-DATModelProcessing holds the package from distribution on Hold.
+        Each result is kept for the build (Get-DATSecurityScanResults) and written to the report.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param (
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$OEM,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Model,
+        [AllowEmptyString()][string]$OS = '',
+        [ValidateSet('Driver', 'BIOS')][string]$Kind = 'Driver',
+        [AllowEmptyString()][string]$BiosVersion = '',
+        [string[]]$DownloadPaths = @(),
+        [AllowEmptyString()][string]$WorkDirectory = ''
+    )
+
+    $s = Get-DATSecuritySettings
+    $result = [pscustomobject]@{
+        OEM       = $OEM
+        Model     = $Model
+        OS        = $OS
+        Kind      = $Kind
+        Version   = $BiosVersion
+        Defender  = $null
+        Cve       = $null
+        Outcome   = 'Clean'
+        Timestamp = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    if (-not $s.DefenderScanEnabled -and -not $s.CveCheckEnabled) { return $result }
+    $label = if ($Kind -eq 'BIOS') { "$OEM $Model BIOS" } else { "$OEM $Model" }
+
+    if ($s.DefenderScanEnabled) {
+        Set-DATRegistryValue -Name 'RunningMode' -Value 'DefenderScan' -Type String
+        Set-DATRegistryValue -Name 'RunningMessage' -Value "Scanning with Microsoft Defender: $label..." -Type String
+        $scan = Invoke-DATDefenderScan -Path $Path
+        $result.Defender = $scan
+        switch ($scan.Status) {
+            'Clean' { Write-DATLogEntry -Value "[Security] Defender scan of $label`: no threats found ($($scan.DurationSeconds)s)" -Severity 1 }
+            'Skipped' { Write-DATLogEntry -Value "[Warning] - Defender scan of $label skipped: $($scan.Message)" -Severity 2 }
+            'Error' { Write-DATLogEntry -Value "[Warning] - Defender scan of $label did not complete: $($scan.Message). The item was not scanned." -Severity 2 -UpdateUI }
+            'ThreatFound' {
+                $result.Outcome = 'Threat'
+                foreach ($t in @($scan.Threats)) {
+                    Write-DATLogEntry -Value "[Security] Defender detected $($t.Name) in $label`: $(@($t.Resources) -join '; ')" -Severity 3
+                }
+                # Stop the item: delete what was downloaded and extracted so nothing infected is packaged
+                # or left for a later run to pick up.
+                foreach ($p in @($DownloadPaths) + @($WorkDirectory, $Path)) {
+                    if (-not [string]::IsNullOrEmpty($p) -and (Test-Path -LiteralPath $p)) {
+                        Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                if ($s.DefenderThreatAction -eq 'StopBuild') { $script:DATSecurityStopBuild = $true }
+                $script:DATSecurityResults.Add($result)
+                Publish-DATSecurityResultSummary
+                if ($s.ReportEnabled) { Write-DATSecurityReport }
+                $stopText = if ($s.DefenderThreatAction -eq 'StopBuild') { 'The build is stopped.' } else { 'The item was stopped.' }
+                $msg = "Microsoft Defender found $($scan.ThreatCount) threat(s) in $label ($((@($scan.Threats) | ForEach-Object { $_.Name }) -join ', ')). The download was deleted. $stopText"
+                Write-DATLogEntry -Value "[Error] - $msg" -Severity 3 -UpdateUI
+                throw $msg
+            }
+        }
+    }
+
+    if ($s.CveCheckEnabled) {
+        Set-DATRegistryValue -Name 'RunningMode' -Value 'CveCheck' -Type String
+        Set-DATRegistryValue -Name 'RunningMessage' -Value "Checking for known vulnerabilities: $label..." -Type String
+        try {
+            $cve = if ($Kind -eq 'BIOS') {
+                Invoke-DATCveCheck -BiosOEM $OEM -BiosModel $Model -BiosVersion $BiosVersion -Settings $s
+            } else {
+                Invoke-DATCveCheck -Path $Path -Settings $s
+            }
+            $result.Cve = $cve
+            $result.Outcome = $cve.Outcome
+            foreach ($n in @($cve.Notes)) { Write-DATLogEntry -Value "[Security] CVE check: $n" -Severity 1 }
+            $sources = if (@($cve.SourcesUsed).Count -gt 0) { @($cve.SourcesUsed) -join ', ' } else { 'no sources' }
+            Write-DATLogEntry -Value "[Security] CVE check of $label`: $($cve.ComponentCount) component(s), $($cve.AdvisoryCount) advisory record(s) from $sources -- $(@($cve.Findings).Count) finding(s), outcome $($cve.Outcome)" -Severity 1
+            foreach ($f in @($cve.Findings)) {
+                $sev = if ($f.Outcome -eq 'Hold') { 3 } elseif ($f.Outcome -eq 'Warn') { 2 } else { 1 }
+                $scoreText = if ($f.Score -gt 0) { "CVSS $($f.CvssVersion) $($f.Score) ($($f.ScoreSource))" } else { 'no CVSS score' }
+                $kevText = if ($f.Kev) { ', KEV-listed' } else { '' }
+                Write-DATLogEntry -Value "[Security] $($f.Outcome): $($f.Id) $($f.Severity) -- $scoreText$kevText, $($f.Confidence) confidence -- $($f.Component) $($f.Version) $($f.Url)" -Severity $sev
+            }
+        } catch {
+            Write-DATLogEntry -Value "[Warning] - CVE check of $label could not complete: $($_.Exception.Message)" -Severity 2
+        }
+    }
+
+    $script:DATSecurityResults.Add($result)
+    Publish-DATSecurityResultSummary
+    if ($s.ReportEnabled) { Write-DATSecurityReport }
+    return $result
+}
+
+function Get-DATSecurityScanResults {
+    <#
+    .SYNOPSIS
+        Returns the security results recorded in this build, optionally for one OEM / model / kind.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param (
+        [AllowEmptyString()][string]$OEM = '',
+        [AllowEmptyString()][string]$Model = '',
+        [AllowEmptyString()][string]$Kind = '',
+        [int]$Skip = 0
+    )
+    $all = @($script:DATSecurityResults)
+    if ($Skip -gt 0) { $all = @($all | Select-Object -Skip $Skip) }
+    return @($all | Where-Object {
+        ([string]::IsNullOrEmpty($OEM) -or $_.OEM -eq $OEM) -and
+        ([string]::IsNullOrEmpty($Model) -or $_.Model -eq $Model) -and
+        ([string]::IsNullOrEmpty($Kind) -or $_.Kind -eq $Kind)
+    })
+}
+
+function Get-DATSecurityHoldSummary {
+    # One line naming the findings that hold an item, for logs, the failures report and Teams
+    param ([object[]]$Results = @(), [switch]$Detailed)
+    $held = @($Results | Where-Object { $_.Cve } | ForEach-Object { @($_.Cve.Findings) } | Where-Object { $_.Outcome -eq 'Hold' })
+    if ($held.Count -eq 0) { return '' }
+    $ids = @($held | ForEach-Object { $_.Id } | Sort-Object -Unique)
+    if (-not $Detailed) { return "$($ids.Count) finding(s) at or above the hold level" }
+    $parts = @($held | Group-Object -Property Id | ForEach-Object {
+        $f = $_.Group[0]
+        $kev = if ($f.Kev) { ', KEV' } else { '' }
+        "$($f.Id) ($($f.Severity)$kev, $($f.Component) $($f.Version))"
+    })
+    return ($parts -join '; ')
+}
+
+function Test-DATSecurityStopBuild {
+    # True when a Defender threat stopped the build (threat action StopBuild)
+    return [bool]$script:DATSecurityStopBuild
+}
+
+#endregion Security -- build step
+
+#endregion Security Scanning

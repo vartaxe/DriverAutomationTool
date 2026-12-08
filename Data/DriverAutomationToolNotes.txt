@@ -3,6 +3,57 @@ Driver Automation Tool - Release Notes
 IMPORTANT
 ** DAT Downloads have been moved to GitHub - https://github.com/maurice-daly/DriverAutomationTool **
 
+Version 10.5.0
+What's New & Fixed
+
+- Build Wizard — a new Build Wizard in the sidebar sets up a build in five steps: where the packages go, which models (including just the models with updates, or everything in your inventory), how they are made, where they are distributed, and a review of what will happen to each model; everything else comes from your saved settings, and the security checks, distribution point groups and logic package can be changed for one build; Model Selection is unchanged, and a saved profile fills in the wizard.
+- Build Progress — a new Build Progress window, nearly as large as DAT, replaces the old build progress window: the current item's steps across the top, including the Defender scan and CVE check, the activity for that item grouped by step with warning and error filters, and the queue of what is next and what has finished, with each item's security result; it shows what is downloading right now, with the file count, size and speed; hide it to keep working, and Show progress opens it again.
+- Defender Scanning — every download, and everything extracted from it, is scanned with Microsoft Defender before it is packaged; when a threat is found, the item is stopped and its download deleted, or the whole build is stopped if you choose; Defender's security intelligence is updated first when it is more than 24 hours old; set it up in Common Settings, under Security; scheduled builds use the same settings, and a headless build config can override them with a Security block.
+- Vulnerability Checks — drivers and BIOS are checked against known vulnerabilities (CVEs) from NVD and CISA's Known Exploited Vulnerabilities catalog, scored by CVSS; by default a finding of Medium or above adds a warning and no package is held; you can also hold a package from a chosen level, or when a vulnerability is known to be exploited, which builds it but does not distribute or upload it and keeps it in the Held folder of the package path for review; the advisory data is downloaded when DAT starts, once the last copy is a day old, or straight away with Refresh now; Common Settings, under Security, sets the levels and sources.
+- Driver Pack Explorer — reading a driver pack no longer stops with "download aborted by user" after a build was aborted.
+- License — the Driver Automation Tool and its scripts are now licensed under the PolyForm Shield License 1.0.0; its main condition is that they are not used to provide a product that competes with them, or with any product the author provides using them; View License on the About page shows the full terms, and each script carries its copyright notice.
+
+Version 10.4.0
+What's New & Fixed
+
+- Dark Theme Branding — Custom Branding on the Toast Notifications page takes a second, optional banner for dark themes; notifications show it instead of the banner image when they use the Dark theme, a custom theme with a dark background, or the System theme on a device set to dark mode; leave it empty to keep one banner on every theme; the toast previews show the banner for the theme you have selected. (#1000)
+- Scheduled Builds — scheduled builds now use your custom branding banners; the schedule never saved the banner image, so notifications from scheduled builds always showed the default banner; save the schedule again to pick up your banners.
+- PowerShell 7.7 — the tool now starts in PowerShell 7.7 and later, which Microsoft ships only as a Microsoft Store package; on first launch it stopped with "Requested registry access is not allowed", because the Store package cannot create the tool's registry key the usual way, even when run as administrator.
+- Models Without a Driver Pack — Model Selection now lists HP models that HP supports on a Windows 11 release but publishes no driver pack for, and ThinkCentre neo models that Lenovo leaves out of its driver pack catalog; they are built from the OEM's individual drivers in Latest Drivers mode, whatever build type you have chosen, and Package Details shows where their drivers come from; they are listed only when the DAT API is the catalog source; HP models on Windows 11 26H2 need HPCMSL 1.9.1 or later, which the tool installs from the PowerShell Gallery when it builds them. (#994)
+- Lenovo Latest Drivers — Lenovo builds no longer drop drivers for hardware whose package has the same title as another; packages for different Bluetooth, WLAN and WWAN modules, and for different graphics chips, were treated as one driver, so only the newest was downloaded and devices with the other hardware got nothing; affected models include the ThinkPad T14 Gen 5, X13 2-in-1 Gen 5, T490, T480, X1 Carbon Gen 10, L14 Gen 2 and P16 Gen 1; use Force Existing Package Update to rebuild packages you already have.
+- Bug Notice on New Installs — the startup notice about the Intune BIOS update fixes in 10.1.9 no longer appears on a new installation; it now shows only on machines that ran a build earlier than 10.1.9.
+- Panasonic Task Sequences — Panasonic driver packages now match in the task sequence (Invoke-CMApplyDriverPackage.ps1 4.3.9); the script named the device Panasonic Corporation while the packages are stamped Panasonic, so every package was filtered out; a board such as FZ55-3H now matches its model ID; Panasonic BIOS matching is still not supported in task sequences. (#980)
+- XML Logic Task Sequences — Invoke-CMApplyDriverPackage.ps1 4.3.10 accepts -OSVersionFallback with -XMLPackage, so a task sequence that reads packages from the XML logic file can fall back to a driver package for an earlier Windows 11 release; set -TargetOSVersion as well, except in DriverUpdate mode, which uses the running Windows version. (#998)
+- Task Sequence Progress — Invoke-CMApplyDriverPackage.ps1 4.3.11 shows the device and the selected driver package in the task sequence progress window, for example Installing HP EliteBook 840 G9 Windows 11 25H2 x64 driver pack (A05); it also sets the task sequence variables MDMDetectedManufacturer, MDMDetectedModel and MDMDetectedSystemSKU for what the device reported, and MDMDriverPackageID, MDMDriverPackageName and MDMDriverPackageVersion for the selected package; Invoke-CMDownloadBIOSPackage.ps1 3.0.13 sets MDMBIOSCurrentVersion, MDMBIOSPackageID, MDMBIOSPackageName and MDMBIOSPackageVersion. (MSEndpointMgr/ModernDriverManagement#347)
+
+Version 10.3.9
+What's New & Fixed
+
+- Driver Pack Explorer — a new page lists the drivers inside a model's driver pack without building anything; choose the OEM, operating system and model, then click Read Pack; drivers appear in the table as they are read, and with Latest Drivers each one is listed as soon as its own download finishes; select a driver to see its version, date, path in the pack and hardware IDs; HP, Dell and Lenovo follow the driver source set in Common Settings, so you see what a build would use.
+- Model Selection — right-click a model and choose Explore Drivers in Driver Pack to open Driver Pack Explorer with that model, operating system and architecture already chosen; you then click Read Pack to read it.
+- Configuration Manager Driver Packages — Driver Pack Explorer can also read a production driver package the tool has already created in Configuration Manager; set Source to Configuration Manager, or right-click the package in Package Management and choose Explore Drivers in Driver Pack; only the INF files are taken from the package's WIM on its source share, and the package is not changed; the account running the tool needs read access to that share.
+- Downloads in Show Window Mode — clicking in curl's window no longer pauses the download; Windows held curl's output while text in the window was selected, so the download sat idle until a key was pressed; the tool now turns off QuickEdit for curl's window only, and if curl writes nothing for 30 seconds, the progress line says so.
+
+Version 10.3.8
+What's New & Fixed
+
+- ConfigMgr BIOS Applications — BIOS Applications no longer fail with 0x87D00324 (not detected after installation); they now use Determine behavior based on return codes, so the device shows Restart Required and the Application shows Installed after the restart; Applications you already have keep the old setting until the next BIOS version or Force Existing Package Update, or you can change it on the deployment type's User Experience tab. (#973)
+- Disable Automatic BIOS Restart — on a required ConfigMgr Application, this setting now stops only the tool's own restart; ConfigMgr can still restart the device, because its client setting Configuration Manager can force a device to restart is on by default; to leave the restart to users, deploy the Application as Available; Intune apps are not affected.
+- Updating the Tool — the startup prompt now offers Update Now or Later; Update Now installs straight away, shows its progress and asks you to restart when it finishes, with no need to visit the About page; with Later, the About page is ready with its install button; if an update fails, a dialog now gives the reason.
+
+Version 10.3.7
+What's New & Fixed
+
+- Lenovo Packages: Rebuild Needed — the DAT API catalog listed some Lenovo machine types as numbers, for example 12E4 as 120000, affecting 22 models including the ThinkCentre M70q Gen 4 and ThinkPad E14 Gen 4; the catalog is now fixed, but packages already built for these models keep the wrong values, so devices can be missed, and in Intune short values such as 11 or 13 can also match other Lenovo models; once the model list shows the correct types, right-click each affected model and choose Force Existing Package Update; in Intune this deletes and recreates the app, so check its assignments afterwards, and also correct any assignment filter for the model, because a rebuild reuses the existing filter.
+- Dell Boot Logo — Dell BIOS updates can now keep a custom boot logo or put the Dell logo back; the new setting is under Intune Settings > BIOS Security and applies to Intune apps and ConfigMgr Applications; a model whose Dell updater does not support your choice is skipped and reported as a build failure; standard ConfigMgr packages and WIMs do not use this setting, and the build log says so. (#990)
+- PowerShell 7 — when started in Windows PowerShell, the tool now offers to relaunch in PowerShell 7 if it is installed, and you can answer Yes, No, Always or Never; to change your choice later, use the PowerShell 7 card under Common Settings > General.
+- Task Sequences Without a Driver Package — Invoke-CMApplyDriverPackage.ps1 can now finish without drivers instead of failing the task sequence, using the -AllowNoDriverPackage switch or the MDMAllowNoDriverPackage task sequence variable; the run then ends with a warning when no package matches, none are returned or the download fails, and sets MDMDriverPackageSkipped so a later step can react; a failed run also now always ends with its failure line in ApplyDriverPackage.log. (#988)
+- Bugs and Feature Requests — the feedback and testimonial dialogs now ask whether you are reporting a bug or requesting a feature, and link to the GitHub issues page, where these can be tracked and you can follow the progress.
+- Scheduled ConfigMgr Builds — with two or more distribution point groups selected, scheduled builds did not distribute to any of them; this is fixed, including for schedules you already have; scheduled builds also ignored the custom console folder, Binary Differential Replication and the XML Logic Package refresh, and these now work too, but save your schedule again to pick them up.
+- Add Custom Drivers — Add Custom Drivers on Model Selection and Add Custom Drivers to Driver Pack on Package Management open again; both menu items did nothing except write an error to the log. (#992)
+- Lenovo BIOS in Task Sequences — Lenovo task sequences no longer flag a BIOS update for a device that already has that version; the check compared two different dates, so a current device could look out of date on every run, and it now compares versions wherever it can; three crashes in the same script are fixed too. (#987)
+- Testimonial Form — the testimonial form now fits smaller and scaled screens; it could run past the bottom of the screen and leave Submit out of reach, and the fields now scroll and the buttons stay in view.
+
 Version 10.3.6
 What's New & Fixed
 
@@ -14,7 +65,6 @@ What's New & Fixed
 Version 10.3.5
 What's New & Fixed
 
-- MMS Midway Edition — the console window that opens with the tool now shows the MMS logo and "MMS Midway Edition" under the Driver Automation Tool banner, and the About page names the edition under the version.
 - Fujitsu models — Fujitsu models are listed again when a Windows 11 build is selected; Fujitsu publishes one driver pack per model for Windows 11 rather than one per build, so they now appear with Build All, like Dell, and the package applies to every Windows 11 build. Packs Fujitsu lists for both Windows 10 and Windows 11 now appear for Windows 10 too.
 
 Version 10.3.4

@@ -2,7 +2,8 @@
     Driver Automation Tool - BIOS Install Script
     Author: Maurice Daly
     Organization: MSEndpointMgr
-    Copyright: (c) Maurice Daly. All rights reserved.
+    Required Notice: Copyright (c) Maurice Daly. All rights reserved.
+    License: PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
     OEM: {{OEM}}
     Model: {{Model}}
     OS: {{OS}}
@@ -13,7 +14,8 @@
     - The packaging pipeline must pre-extract HP SoftPaqs and Lenovo self-extracting
       archives before WIM capture so the internal flash utilities (HPFirmwareUpdRec64.exe,
       winuptp.exe, etc.) are discoverable after WIM extraction.
-    - Dell BIOS executables are self-contained updaters run directly with /s /l /p switches.
+    - Dell BIOS executables are self-contained updaters run directly with /s /l /p switches,
+      plus /keeplogo or /DellLogo when a boot logo action was set for the build.
       Flash64W.exe is NOT used (it is a WinPE-only wrapper).
 #>
 param (

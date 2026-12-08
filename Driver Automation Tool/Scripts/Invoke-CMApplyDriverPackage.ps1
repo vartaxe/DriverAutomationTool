@@ -78,6 +78,8 @@
 
 .PARAMETER OSVersionFallback
 	Use this switch to check for drivers packages that matches earlier versions of Windows than what's specified as input for TargetOSVersion.
+	It is tried only when no package matches the target version, and the package for the latest earlier version is used, the most recently created one if there are several.
+	It works with -XMLPackage too, using the packages in the XML logic file. -TargetOSVersion is optional with -XMLPackage, but this switch needs it, except with -XMLDeploymentType DriverUpdate, which reads the version from the running operating system.
 
 .EXAMPLE
 	# Detect, download and apply drivers during OS deployment with ConfigMgr:
@@ -113,12 +115,18 @@
 	# Detect, download and apply drivers during OS deployment with ConfigMgr and use an XML package as the source of driver package details instead of the AdminService:
 	.\Invoke-CMApplyDriverPackage.ps1 -XMLPackage -XMLDeploymentType BareMetal -TargetOSName 'Windows 10' -TargetOSVersion '1909' -TargetOSArchitecture 'x64'
 
+	# As above, and use a driver package for an earlier version of Windows when the device has none for the target version:
+	.\Invoke-CMApplyDriverPackage.ps1 -XMLPackage -XMLDeploymentType BareMetal -TargetOSName 'Windows 11' -TargetOSVersion '25H2' -TargetOSArchitecture 'x64' -OSVersionFallback
+
 .NOTES
     FileName:    Invoke-CMApplyDriverPackage.ps1
 	Author:      Nickolaj Andersen / Maurice Daly
     Contact:     @NickolajA / @MoDaly_IT
     Created:     2017-03-27
     Updated:     2026-10-05
+
+    Required Notice: Copyright (c) Nickolaj Andersen and Maurice Daly. All rights reserved.
+    License:     PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 
 	Contributors: @CodyMathis123, @JamesMcwatty @EdenNelson
 
@@ -609,6 +617,10 @@ Process {
 			if ($ReturnCode -eq 0) {
 				Write-CMLogEntry -Value " - Successfully downloaded package content with PackageID: $($PackageID)" -Severity 1
 			}
+			elseif ($Script:AllowNoDriverPackageEnabled) {
+				# The caller sees the return code and treats the package as missing
+				Write-CMLogEntry -Value " - Failed to download package content with PackageID '$($PackageID)'. Return code was: $($ReturnCode)" -Severity 2
+			}
 			else {
 				Write-CMLogEntry -Value " - Failed to download package content with PackageID '$($PackageID)'. Return code was: $($ReturnCode)" -Severity 3
 
@@ -713,7 +725,10 @@ Process {
 	}
 
 	function Get-DeploymentType {
-		switch ($PSCmdlet.ParameterSetName) {
+		[CmdletBinding()]
+		param ()
+
+		switch ($Script:PSCmdlet.ParameterSetName) {
 			"XMLPackage" {
 				# Set required variables for XMLPackage parameter set
 				$Script:DeploymentMode = $Script:XMLDeploymentType
@@ -760,9 +775,12 @@ Process {
 	}
 
 	function Test-AdminServiceData {
+		[CmdletBinding()]
+		param ()
+
 		# Validate correct value have been either set as a TS environment variable or passed as parameter input for service account user name used to authenticate against the AdminService
 		if ([string]::IsNullOrEmpty($Script:UserName)) {
-			switch ($PSCmdLet.ParameterSetName) {
+			switch ($Script:PSCmdLet.ParameterSetName) {
 				"Debug" {
 					Write-CMLogEntry -Value " - Required service account user name could not be determined from parameter input" -Severity 3
 
@@ -884,6 +902,9 @@ Process {
 	}
 
 	function Get-AdminServiceEndpointType {
+		[CmdletBinding()]
+		param ()
+
 		switch ($Script:DeploymentMode) {
 			"BareMetal" {
 				$SMSInWinPE = $TSEnvironment.Value("_SMSTSInWinPE")
@@ -1650,6 +1671,9 @@ public static class AdminServiceCertificateValidation
 	}
 
 	function Get-DriverPackages {
+		[CmdletBinding()]
+		param ()
+
 		try {
 			Resolve-SiteCode
 			$AdminServiceFilter = "contains(Name,'$($Filter)')"
@@ -1771,6 +1795,8 @@ public static class AdminServiceCertificateValidation
 			"*Panasonic*" {
 				$ComputerDetails.Manufacturer = "Panasonic"
 				$ComputerDetails.Model = (Get-WmiObject -Class "Win32_ComputerSystem" | Select-Object -ExpandProperty Model).Trim()
+				# The board reports the catalog's model ID followed by a variant letter (FZ55-3 reports FZ55-3H);
+				# Confirm-SystemSKU matches the two for Panasonic
 				$ComputerDetails.SystemSKU = (Get-CIMInstance -ClassName "MS_SystemInformation" -NameSpace "root\WMI").BaseBoardProduct.Trim()
 			}
 			"*Viglen*" {
@@ -1947,6 +1973,9 @@ public static class AdminServiceCertificateValidation
 	}
 
 	function Get-ComputerSystemType {
+		[CmdletBinding()]
+		param ()
+
 		$ComputerSystem = Get-WmiObject -Class "Win32_ComputerSystem"
 		$ComputerSystemType = ([string]$ComputerSystem.Model).Trim()
 		$ComputerSystemManufacturer = ([string]$ComputerSystem.Manufacturer).Trim()
@@ -2051,6 +2080,9 @@ public static class AdminServiceCertificateValidation
 	}
 
 	function Get-OperatingSystemVersion {
+		[CmdletBinding()]
+		param ()
+
 		if (($Script:PSCmdlet.ParameterSetName -like "DriverUpdate") -or ($Script:PSCmdlet.ParameterSetName -like "OSUpgrade")) {
 			$OperatingSystemVersion = Get-WmiObject -Class "Win32_OperatingSystem" | Select-Object -ExpandProperty "Version"
 			if ($OperatingSystemVersion -like "10.0.*") {
@@ -2135,7 +2167,7 @@ public static class AdminServiceCertificateValidation
 		# Filter out driver packages that does not match with the vendor
 		Write-CMLogEntry -Value " - Filtering driver package results to detected computer manufacturer: $($ComputerData.Manufacturer)" -Severity 1
 		$DriverPackages = $DriverPackages | Where-Object {
-			$_.Manufacturer -like $ComputerData.Manufacturer
+			($_.Manufacturer -like $ComputerData.Manufacturer) -or ($_.Manufacturer -in $ManufacturerAliases)
 		}
 		if ($Script:IsVirtualMachine -and $AllowVirtualMachine) {
 			Write-CMLogEntry -Value " - Filtering virtual-machine results to packages explicitly labelled for virtual hardware" -Severity 1
@@ -2555,6 +2587,16 @@ public static class AdminServiceCertificateValidation
 			Detected = $false
 			SystemSKUValue = ""
 		}
+		if (($ComputerData.Manufacturer -eq "Panasonic") -and (-not [string]::IsNullOrEmpty($ComputerData.SystemSKU))) {
+			foreach ($PanasonicModelID in $DriverPackageInputArray) {
+				if ($ComputerData.SystemSKU -match ("^" + [regex]::Escape($PanasonicModelID) + "[A-Za-z]*$")) {
+					Write-CMLogEntry -Value " - Matched SystemSKU: $($ComputerData.SystemSKU) (Panasonic model ID: $($PanasonicModelID))" -Severity 1
+					$SystemSKUDetectionResult.Detected = $true
+					$SystemSKUDetectionResult.SystemSKUValue = $ComputerData.SystemSKU
+					return $SystemSKUDetectionResult
+				}
+			}
+		}
 		foreach ($CandidateSKU in @($ComputerData.SystemSKU, $ComputerData.FallbackSKU)) {
 			if ((-not [string]::IsNullOrWhiteSpace($CandidateSKU)) -and ($DriverPackageInputArray -contains $CandidateSKU)) {
 				Write-CMLogEntry -Value " - Matched SystemSKU: $($CandidateSKU)" -Severity 1
@@ -2567,6 +2609,9 @@ public static class AdminServiceCertificateValidation
 	}
 
 	function Confirm-DriverPackageList {
+		[CmdletBinding()]
+		param ()
+
 		switch ($DriverPackageList.Count) {
 			0 {
 				Write-CMLogEntry -Value " - Amount of driver packages detected by validation process: $($DriverPackageList.Count)" -Severity 2
@@ -2591,6 +2636,9 @@ public static class AdminServiceCertificateValidation
 						if ($Script:PSBoundParameters["UseDriverFallback"]) {
 							Write-CMLogEntry -Value " - Validation process detected an empty list of matched driver packages, however the UseDriverFallback parameter was specified" -Severity 1
 						}
+						elseif ($Script:AllowNoDriverPackageEnabled) {
+							Write-CMLogEntry -Value " - Validation after fallback process detected an empty list of matched driver packages, however AllowNoDriverPackage is enabled, the run continues without drivers" -Severity 2
+						}
 						else {
 							Write-CMLogEntry -Value " - Validation after fallback process failed with empty list of matched driver packages, script execution will be terminated" -Severity 3
 
@@ -2602,6 +2650,9 @@ public static class AdminServiceCertificateValidation
 				else {
 					if ($Script:PSBoundParameters["UseDriverFallback"]) {
 						Write-CMLogEntry -Value " - Validation process detected an empty list of matched driver packages, however the UseDriverFallback parameter was specified" -Severity 1
+					}
+					elseif ($Script:AllowNoDriverPackageEnabled) {
+						Write-CMLogEntry -Value " - Validation process detected an empty list of matched driver packages, however AllowNoDriverPackage is enabled, the run continues without drivers" -Severity 2
 					}
 					else {
 						Write-CMLogEntry -Value " - Validation failed with empty list of matched driver packages, script execution will be terminated" -Severity 3
@@ -2655,6 +2706,9 @@ public static class AdminServiceCertificateValidation
 	}
 
 	function Confirm-FallbackDriverPackageList {
+		[CmdletBinding()]
+		param ()
+
 		if ($Script:SkipFallbackDriverPackageValidation -eq $false) {
 			switch ($DriverPackageList.Count) {
 				0 {
@@ -2684,6 +2738,9 @@ public static class AdminServiceCertificateValidation
 	}
 
 	function Invoke-DownloadDriverPackageContent {
+		[CmdletBinding()]
+		param ()
+
 		Write-CMLogEntry -Value " - Attempting to download content files for matched driver package: $($DriverPackageList[0].PackageName)" -Severity 1
 
 		# Depending on current deployment type, attempt to download driver package content
@@ -2724,6 +2781,11 @@ public static class AdminServiceCertificateValidation
 
 			# Handle return value for successful download of driver package content files
 			return $DriverPackageContentLocation
+		}
+		elseif ($Script:AllowNoDriverPackageEnabled) {
+			# Returns no content location, which is how the main flow knows to skip the install phase
+			Write-CMLogEntry -Value " - Driver package content could not be downloaded, however AllowNoDriverPackage is enabled, the run continues without drivers" -Severity 2
+			return
 		}
 		else {
 			Write-CMLogEntry -Value " - Driver package content download process returned an unhandled exit code: $($DownloadInvocation)" -Severity 3
@@ -3066,6 +3128,11 @@ public static class AdminServiceCertificateValidation
 			Write-CMLogEntry -Value "[DriverPackageInstall]: Completed driver package install phase" -Severity 1
 		}
 		else {
+			# Debug mode has no task sequence, so it logs the progress window message a real run would show
+			$DebugProgressMessage = Get-DriverPackageProgressMessage -Phase "Download" -ComputerData $ComputerData -DriverPackage (@($DriverPackageList)[0])
+			if (-not [string]::IsNullOrEmpty($DebugProgressMessage)) {
+				Write-CMLogEntry -Value " - Progress window message a task sequence run would show: $($DebugProgressMessage)" -Severity 1
+			}
 			Write-CMLogEntry -Value " - Script has successfully completed debug mode" -Severity 1
 		}
 	}

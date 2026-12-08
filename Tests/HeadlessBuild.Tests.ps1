@@ -6,7 +6,7 @@ BeforeAll {
     $corePath = Join-Path $repoRoot 'Driver Automation Tool\Modules\DriverAutomationToolCore\DriverAutomationToolCore.psm1'
     $headlessPath = Join-Path $repoRoot 'Driver Automation Tool\Start-DATHeadlessBuild.ps1'
     $coreAst = [Management.Automation.Language.Parser]::ParseFile($corePath, [ref]$null, [ref]$null)
-    foreach ($name in @('Export-DATBuildConfig', 'Import-DATBuildConfig')) {
+    foreach ($name in @('Resolve-DATDellBiosLogoAction', 'Export-DATBuildConfig', 'Import-DATBuildConfig')) {
         $node = $coreAst.Find({
             param($item)
             $item -is [Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -eq $name
@@ -14,6 +14,7 @@ BeforeAll {
         if ($null -eq $node) { throw "Config function not found: $name" }
         . ([scriptblock]::Create($node.Extent.Text))
     }
+    function Test-DATReferenceCatalogSource { param($OEM, $Source) return $false }
     $headlessAst = [Management.Automation.Language.Parser]::ParseFile($headlessPath, [ref]$null, [ref]$null)
     $buildTry = $headlessAst.Find({
         param($item)

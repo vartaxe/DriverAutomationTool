@@ -16,6 +16,7 @@ BeforeAll {
         if ($null -eq $node) { throw "Core function not found: $name" }
         . ([scriptblock]::Create($node.Extent.Text))
     }
+    function Test-DATReferenceCatalogSource { param($OEM, $Source) return $false }
 
     $uiPath = Join-Path $repoRoot 'Driver Automation Tool\UI\MainApplication.ps1'
     $uiAst = [Management.Automation.Language.Parser]::ParseFile($uiPath, [ref]$null, [ref]$null)
@@ -115,6 +116,17 @@ Describe 'Dell BIOS logo actions' {
     It 'exports the logo action resolver for GUI callers' {
         $moduleManifest = Import-PowerShellDataFile -Path $moduleManifestPath
         $moduleManifest.FunctionsToExport | Should -Contain 'Resolve-DATDellBiosLogoAction'
+    }
+
+    It 'uses the fork logo action control for GUI builds without a duplicate selector' {
+        $repoRoot = Split-Path -Parent $PSScriptRoot
+        $xaml = Get-Content -LiteralPath (Join-Path $repoRoot 'Driver Automation Tool\UI\MainWindow.xaml') -Raw
+        $application = Get-Content -LiteralPath (Join-Path $repoRoot 'Driver Automation Tool\UI\MainApplication.ps1') -Raw
+
+        ([regex]::Matches($xaml, 'x:Name="cmb_DellBiosLogoAction"')).Count | Should -Be 1
+        ([regex]::Matches($xaml, 'x:Name="cmb_DellBIOSLogoAction"')).Count | Should -Be 0
+        $application | Should -Match 'AddArgument\(\[string\]\$cmb_DellBiosLogoAction\.SelectedItem\.Tag\)'
+        $application | Should -Not -Match 'ConvertTo-DATDellBiosLogoAction'
     }
 
     It 'passes the action through headless builds and replaces the template switch only for Dell BIOS packages' {
