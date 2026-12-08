@@ -436,6 +436,7 @@ Keep delayed expansion disabled while forwarding `%*` and reading `%~1`/`%~2`; e
 @echo off
 setlocal DisableDelayedExpansion
 set "_HELP=0"
+set "_PARSE_ERROR=0"
 set "_TARGET="
 
 REM ============================================================
@@ -443,13 +444,17 @@ REM  Script: example.bat
 REM  Purpose: Describe what this script does
 REM ============================================================
 
-call :main %*
-exit /b %ERRORLEVEL%
+goto :main
 
 :main
-    call :parse_args %*
-    if "%_HELP%"=="1" exit /b 0
-    if errorlevel 1 exit /b 2
+    goto :parse_args
+
+:after_parse_args
+    if "%_HELP%"=="1" (
+        call :usage
+        exit /b 0
+    )
+    if "%_PARSE_ERROR%"=="1" exit /b 2
     if not defined _TARGET (
         echo ERROR: --target is required. 1>&2
         call :usage
@@ -459,16 +464,16 @@ exit /b %ERRORLEVEL%
     exit /b 0
 
 :parse_args
-    if "%~1"=="" exit /b 0
+    if "%~1"=="" goto :after_parse_args
     if /i "%~1"=="--help" (
         set "_HELP=1"
-        call :usage
-        exit /b 0
+        goto :after_parse_args
     )
     if /i "%~1"=="--target" (
         if "%~2"=="" (
             echo ERROR: --target requires a value. 1>&2
-            exit /b 2
+            set "_PARSE_ERROR=1"
+            goto :after_parse_args
         )
         set "_TARGET=%~2"
         shift
