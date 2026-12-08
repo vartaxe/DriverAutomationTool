@@ -57,7 +57,13 @@ BeforeAll {
         $lines += 'if "%_line%"=="caller-value" echo CALLER_LINE_PRESERVED'
         $lines += 'if not "%_line%"=="caller-value" echo CALLER_LINE_CHANGED'
         [System.IO.File]::WriteAllLines($script:RunnerPath, $lines, [System.Text.Encoding]::ASCII)
-        $output = @(& $env:ComSpec /d /c $script:RunnerPath 2>&1 | ForEach-Object { "$_" })
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            if ($EnableDelayedExpansion) { $ErrorActionPreference = 'Continue' }
+            $output = @(& $env:ComSpec /d /c $script:RunnerPath 2>&1 | ForEach-Object { "$_" })
+        } finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
         [pscustomobject]@{
             Output = $output -join "`n"
             ExitCode = $LASTEXITCODE
