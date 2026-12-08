@@ -356,7 +356,7 @@ Describe 'Batch library padRight' {
 
     It 'returns a nonzero ERRORLEVEL for an unknown function' {
         $result = Invoke-BatchLibrary -Function 'notAFunction'
-        $result.Output | Should -Match '^ERROR: Unknown function "notAFunction"\. Run ".+ /\?" for usage\.$'
+        $result.Output | Should -Match '^ERROR: Unknown function "notAFunction"\. Run ".+ -h" for usage\.$'
         $result.ExitCode | Should -Be 1
     }
 }

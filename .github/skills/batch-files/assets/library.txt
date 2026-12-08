@@ -108,7 +108,7 @@ if /i "%_funcMyLib%"=="padRight" (
     goto _removeBatchVariablesMyLib
 )
 
-echo ERROR: Unknown function "%_funcMyLib%". Run "%~n0 /?" for usage.
+echo ERROR: Unknown function "%_funcMyLib%". Run "%~n0 -h" for usage.
 call :_setFailureMyLib
 call set "_resultMyLib=%%ERRORLEVEL%%"
 goto _removeBatchVariablesMyLib
