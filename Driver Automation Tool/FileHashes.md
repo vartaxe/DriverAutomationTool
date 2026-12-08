@@ -16,8 +16,8 @@ and publish a SHA256 checksum for the ZIP itself.
 
 | | |
 |---|---|
-| Version | `10.3.6.0` |
-| Generated (UTC) | 2026-11-04 12:10:03 |
+| Version | `10.5.0.0` |
+| Generated (UTC) | 2026-12-08 20:00:32 |
 | Files | 20 |
 | Algorithm | SHA256 |
 
@@ -25,41 +25,41 @@ and publish a SHA256 checksum for the ZIP itself.
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 15.8 | `938DA92A2645CEDF91455DE2A408E7D59D577FB5134812BCD7BFAD11050A50D3` |
-| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 46.1 | `11B83936215487B2F294EF4AC966D1ACDF4912D637175E3E7FF079582D717581` |
+| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 23.3 | `830FBB7CDB18C91D8CB40C4F12E1696753BC0A9E34E042FDD25C3B4BD27FC28A` |
+| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 47.4 | `EAB3DFD40034C04FDA1D68F7F8D2B72022662F5CE5C7D52DF06F96856774569F` |
 
 ## Core Module
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| DriverAutomationToolCore.psd1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psd1` | 7.7 | `EBB5508AA7345A075A5A033E8FC6B7C061A33DBA9CE2B04B641B53374318FDA0` |
-| DriverAutomationToolCore.psm1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psm1` | 1567.7 | `F64F4560C3090AFF367BAF7D09D3347C31C3854FA97D900E6C972AF91AF8F9AA` |
-| Deploy-BIOSPassword-Detection.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Detection.ps1` | 1.7 | `7A7DCE6AD49DE2634FB5014D2E02594E36A5A212FA0BF3C21C3E6C5ACC64B235` |
-| Deploy-BIOSPassword-Remediation.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Remediation.ps1` | 3.2 | `04E95521191126AF41ACDED90CF6EA6C7FD16571B7DA203A3BE8E8E3DD0B4A3B` |
-| Import-CMOfflinePackages.ps1 | `Modules/DriverAutomationToolCore/Templates/Import-CMOfflinePackages.ps1` | 9.9 | `E6DB9F4D3873152AFCA5DC897541E2E5BCB58039AE0AC04B3B9BB5894A5FE15A` |
-| Install-BIOS.ps1 | `Modules/DriverAutomationToolCore/Templates/Install-BIOS.ps1` | 112.0 | `8CEDC84C9FD7912BDFC97C9695BC0391AE60444DE9F546A70CE360B68C752BAA` |
-| Install-Drivers.ps1 | `Modules/DriverAutomationToolCore/Templates/Install-Drivers.ps1` | 67.5 | `ED104016244CE1345A6B4B565CB151ED840478284A66B3B00B07C7A63ED21110` |
-| Invoke-DATToastTest.ps1 | `Modules/DriverAutomationToolCore/Templates/Invoke-DATToastTest.ps1` | 29.7 | `B57BEF1E6128B9CE9CC65E36428EBB7F82268C311F84B0D9D8FEE0CDCBFC4B96` |
-| Test-DATMaintenanceWindow.ps1 | `Modules/DriverAutomationToolCore/Templates/Test-DATMaintenanceWindow.ps1` | 6.9 | `1E45CC1E002C8399C95C1E6244D6610094156F35BC200CB187401B1F2CDE00E0` |
+| DriverAutomationToolCore.psd1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psd1` | 8.5 | `240AC40B81FD1E60DE60CB671C58A3360131088FE5E595959E45288347E591CC` |
+| DriverAutomationToolCore.psm1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psm1` | 1739.4 | `3DAB2A934C4788D9221B2BC001E3A4AC96249FB2C64D20296A4AB611A5993C76` |
+| Deploy-BIOSPassword-Detection.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Detection.ps1` | 1.8 | `0A47B04E44655EB7D1FD31E42D6795C78436D2D144CEBC302AB31E52CE1B192F` |
+| Deploy-BIOSPassword-Remediation.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Remediation.ps1` | 3.3 | `D6A8F762CD7DEF555396B568E0DCA2C8F8CBF02502619DC917D6D5AF29C03D24` |
+| Import-CMOfflinePackages.ps1 | `Modules/DriverAutomationToolCore/Templates/Import-CMOfflinePackages.ps1` | 10.1 | `0CEAEA94C1FDEA9899E1ECB59E32CC46363474DF3CB235CE2834578A8057B9DA` |
+| Install-BIOS.ps1 | `Modules/DriverAutomationToolCore/Templates/Install-BIOS.ps1` | 112.2 | `8FEBDD87CE2178E34663F197CB5475314396E20117776954D456AF7AAB252FCF` |
+| Install-Drivers.ps1 | `Modules/DriverAutomationToolCore/Templates/Install-Drivers.ps1` | 67.6 | `B6D8FF9746ECC716067F72F456F8CE476C5EB170ECE2398A4599A0516CBBBCCB` |
+| Invoke-DATToastTest.ps1 | `Modules/DriverAutomationToolCore/Templates/Invoke-DATToastTest.ps1` | 29.8 | `67CDAC4343D848864B41AD82F11516DDB05558BF35190A9CBF2ED68C0B70CCA0` |
+| Test-DATMaintenanceWindow.ps1 | `Modules/DriverAutomationToolCore/Templates/Test-DATMaintenanceWindow.ps1` | 7.1 | `490BEF37597DDDB75DDDC05DE6BA9A66056A97DAAEA832881E6DBEC49F737495` |
 
 ## UI Layer
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| MainApplication.ps1 | `UI/MainApplication.ps1` | 1716.6 | `D3BF5E389FC9EAC4ED3E95E74813394117B3EA49A1CD2F613BB4305EC4B4DED9` |
-| ThemeDefinitions.ps1 | `UI/Themes/ThemeDefinitions.ps1` | 8.9 | `B7C6D8D529D3581C7EDCD79092F24F2550BE2B3DD7CB647DF690CC161520933A` |
+| MainApplication.ps1 | `UI/MainApplication.ps1` | 1898.7 | `C74C8BFCECDE5C16ACCD664F758FA745231F50FA066D1010F4915859E988A91C` |
+| ThemeDefinitions.ps1 | `UI/Themes/ThemeDefinitions.ps1` | 9.7 | `B7BC9E63C71CA7C752272D9A77B94522C77C116B12668DBAA7735F6DFCF4840F` |
 
 ## Deployment Scripts
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| Invoke-CMApplyDriverPackage.ps1 | `Scripts/Invoke-CMApplyDriverPackage.ps1` | 163.5 | `861061ACE4230FAC2469ADBF175C123D2BD85C378A51F1669A626A14B70AD4F1` |
-| Invoke-CMDownloadBIOSPackage.ps1 | `Scripts/Invoke-CMDownloadBIOSPackage.ps1` | 105.2 | `D6064FD9834D75B7DE8185D852F3872B97AA4487819CFCCB462B4EF926F1CCF7` |
+| Invoke-CMApplyDriverPackage.ps1 | `Scripts/Invoke-CMApplyDriverPackage.ps1` | 167.1 | `E73664E282D0EE4BBFE0ACB78F1E1D7FAF657A4804BF44842D4F85D724FDED37` |
+| Invoke-CMDownloadBIOSPackage.ps1 | `Scripts/Invoke-CMDownloadBIOSPackage.ps1` | 111.1 | `206B28228206797631D201420DFD9C3BB273B05AD438FE1C6CD86291696BF7FA` |
 | Invoke-DellBIOSUpdate.ps1 | `Scripts/Invoke-DellBIOSUpdate.ps1` | 20.9 | `3601FF8D76D2BEBD695C54AC533EA232B16DF9C8A6A33BC270317836F989E62B` |
 | Invoke-HPBIOSUpdate.ps1 | `Scripts/Invoke-HPBIOSUpdate.ps1` | 16.1 | `6BC4A441BDC949D0846D101DE430B4E5706ED8ADC1371751D8122E53279A8340` |
 | Invoke-LenovoBIOSUpdate.ps1 | `Scripts/Invoke-LenovoBIOSUpdate.ps1` | 17.2 | `F58CBEB46260958712F35043D5E96865B51873F927533208CA9A5770AB3506A0` |
 | Invoke-MicrosoftBIOSUpdate.ps1 | `Scripts/Invoke-MicrosoftBIOSUpdate.ps1` | 8.0 | `75ADC861848562C7AFF0C326193EC94F29F8F7F602F3152501A9B0A0809EB053` |
-| Remove-DATStaleBIOSMarkers.ps1 | `Scripts/Remove-DATStaleBIOSMarkers.ps1` | 5.2 | `36102A498C7F9CCF36888A565B2CDFA3288D0EBB3ECC231CCD3C193157DD079F` |
+| Remove-DATStaleBIOSMarkers.ps1 | `Scripts/Remove-DATStaleBIOSMarkers.ps1` | 5.4 | `D247574816F6CE10F0936F107F45430D4A91A45F8330D1AAFF17AB80036BFC41` |
 
 ---
 

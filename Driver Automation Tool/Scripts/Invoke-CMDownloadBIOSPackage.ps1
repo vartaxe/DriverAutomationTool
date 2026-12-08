@@ -86,6 +86,9 @@
     Created:     2020-10-30
     Updated:     2026-10-01
 
+    Required Notice: Copyright (c) Nickolaj Andersen and Maurice Daly. All rights reserved.
+    License:     PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
+
     Version history:
     3.0.0 - (2020-10-30) - Script created
 	3.0.1 - (2020-12-04) - Fixes to parameter sets, matching logic and removal of no longer code
@@ -1508,6 +1511,33 @@ public class DATPinnedCertificateValidation
 		}
 	}
 
+	function Set-TSVariableList {
+		param (
+			[parameter(Mandatory = $true)]
+			[ValidateNotNull()]
+			[System.Collections.Specialized.OrderedDictionary]$Variables
+		)
+		foreach ($Name in $Variables.Keys) {
+			Write-CMLogEntry -Value " - Setting task sequence variable $($Name) to: $($Variables[$Name])" -Severity 1
+			$TSEnvironment.Value($Name) = [string]$Variables[$Name]
+		}
+	}
+
+	function Set-BIOSPackageVariables {
+		param (
+			[parameter(Mandatory = $true)]
+			[ValidateNotNull()]
+			[System.Object]$Package
+		)
+		if ($Script:PSCmdlet.ParameterSetName -notlike "Debug") {
+			Set-TSVariableList -Variables ([ordered]@{
+				MDMBIOSPackageID      = $Package.PackageID
+				MDMBIOSPackageName    = $Package.Name
+				MDMBIOSPackageVersion = $Package.Version
+			})
+		}
+	}
+
 	function Compare-BIOSVersion {
 		param (
 			[parameter(Mandatory = $false, HelpMessage = "Current available BIOS version.")]
@@ -1558,18 +1588,62 @@ public class DATPinnedCertificateValidation
 		}
 
 		if ($ComputerManufacturer -match "Lenovo") {
-			# Obtain current BIOS release
-			$CurrentBIOSReleaseDate = (Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop).ReleaseDate.ToString("yyyyMMdd", [System.Globalization.CultureInfo]::InvariantCulture)
-			Write-CMLogEntry -Value "Current BIOS release date detected as $($CurrentBIOSReleaseDate)." -Severity 1
-			Write-CMLogEntry -Value "Available BIOS release date detected as $($AvailableBIOSReleaseDate)." -Severity 1
+			$CurrentBIOS = Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop
+			$CurrentUefiVersion = ConvertTo-BIOSVersionObject -Value (Get-LenovoUefiBiosVersion -BIOS $CurrentBIOS)
+			$CurrentFirmwareVersion = ConvertTo-BIOSVersionObject -Value (Get-LenovoSystemFirmwareVersion)
+			$AvailableVersion = ConvertTo-BIOSVersionObject -Value $AvailableBIOSVersion
+			$DeviceVersions = @(@($CurrentUefiVersion, $CurrentFirmwareVersion) | Where-Object { $null -ne $_ })
 
-			# Compare current BIOS release to available
-			if ($AvailableBIOSReleaseDate -gt $CurrentBIOSReleaseDate) {
+			if ($null -eq $CurrentFirmwareVersion) {
+				Write-CMLogEntry -Value "System Firmware version could not be read, so the available BIOS release can only be compared with the UEFI BIOS version." -Severity 1
+			}
+
+			$NewBIOSDetected = $null
+			$NewBIOSDetail = [string]::Empty
+			if (($null -ne $AvailableVersion) -and ($DeviceVersions.Count -gt 0)) {
+				$VersionDetail = @()
+				if ($null -ne $CurrentUefiVersion) { $VersionDetail += "UEFI BIOS $($CurrentUefiVersion)" }
+				if ($null -ne $CurrentFirmwareVersion) { $VersionDetail += "System Firmware $($CurrentFirmwareVersion)" }
+				$VersionSummary = $VersionDetail -join " / "
+				Write-CMLogEntry -Value "Current BIOS release detected as $($VersionSummary). Available BIOS release detected as $($AvailableBIOSVersion)." -Severity 1
+
+				if ($DeviceVersions -contains $AvailableVersion) {
+					Write-CMLogEntry -Value "Available BIOS release $($AvailableBIOSVersion) is already installed." -Severity 1
+					$NewBIOSDetected = $false
+				} elseif (-not ($DeviceVersions | Where-Object { $_ -ge $AvailableVersion })) {
+					$NewBIOSDetected = $true
+					$NewBIOSDetail = "Current release $($VersionSummary) will be replaced by $($AvailableBIOSVersion)."
+				} elseif (($DeviceVersions.Count -eq 2) -and (-not ($DeviceVersions | Where-Object { $_ -le $AvailableVersion }))) {
+					Write-CMLogEntry -Value "Current release $($VersionSummary) is ahead of available BIOS release $($AvailableBIOSVersion)." -Severity 1
+					$NewBIOSDetected = $false
+				}
+			}
+
+			if ($null -eq $NewBIOSDetected) {
+				$NewBIOSDetected = $false
+				$CurrentBIOSReleaseDate = [string]::Empty
+				if ($CurrentBIOS.ReleaseDate -is [datetime]) {
+					$CurrentBIOSReleaseDate = $CurrentBIOS.ReleaseDate.ToString("yyyyMMdd", [System.Globalization.CultureInfo]::InvariantCulture)
+				} elseif ([string]$CurrentBIOS.ReleaseDate -match '^\d{8}') {
+					$CurrentBIOSReleaseDate = $Matches[0]
+				}
+				Write-CMLogEntry -Value "Current BIOS release date detected as $($CurrentBIOSReleaseDate)." -Severity 1
+				Write-CMLogEntry -Value "Available BIOS release date detected as $($AvailableBIOSReleaseDate)." -Severity 1
+
+				if (($AvailableBIOSReleaseDate -match '^\d{8}$') -and ($CurrentBIOSReleaseDate -match '^\d{8}$')) {
+					$NewBIOSDetected = [string]::CompareOrdinal($AvailableBIOSReleaseDate, $CurrentBIOSReleaseDate) -gt 0
+					$NewBIOSDetail = "Current date release dated $($CurrentBIOSReleaseDate) will be replaced by release $($AvailableBIOSReleaseDate)."
+				} else {
+					Write-CMLogEntry -Value "Available BIOS release $($AvailableBIOSVersion) could not be compared by version and has no usable release date to compare instead, so it will not be flagged for flashing." -Severity 2
+				}
+			}
+
+			if ($NewBIOSDetected) {
 				# Write output to task sequence variable
 				if ($Script:PSCmdlet.ParameterSetName -notlike "Debug") {
 					$TSEnvironment.Value("NewBIOSAvailable") = $true
 				}
-				Write-CMLogEntry -Value "A new version of the BIOS has been detected. Current date release dated $($CurrentBIOSReleaseDate) will be replaced by release $($AvailableBIOSReleaseDate)." -Severity 1
+				Write-CMLogEntry -Value "A new version of the BIOS has been detected. $($NewBIOSDetail)" -Severity 1
 			}
 		}
 
@@ -1661,6 +1735,59 @@ public class DATPinnedCertificateValidation
 		}
 
 		return ($DescriptionParts[2]).TrimEnd(")").Trim()
+	}
+
+	function ConvertTo-BIOSVersionObject {
+		param ([AllowNull()][string]$Value)
+
+		if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
+		$trimmed = $Value.Trim()
+		if ($trimmed -notmatch '^\d+(\.\d+){1,3}$') { return $null }
+		$parsed = $null
+		if ([System.Version]::TryParse($trimmed, [ref]$parsed)) { return $parsed }
+		return $null
+	}
+
+	function Get-LenovoUefiBiosVersion {
+		param ($BIOS)
+
+		if ($null -eq $BIOS) { return [string]::Empty }
+		$raw = [string]$BIOS.SMBIOSBIOSVersion
+		if ($raw -match '\(\s*(\d+(?:\.\d+){1,3})\s*\)') { return $Matches[1] }
+		if (($null -ne $BIOS.SystemBiosMajorVersion) -and ($null -ne $BIOS.SystemBiosMinorVersion)) {
+			return "$($BIOS.SystemBiosMajorVersion).$($BIOS.SystemBiosMinorVersion)"
+		}
+		return [string]::Empty
+	}
+
+	function Get-LenovoSystemFirmwareVersion {
+		try {
+			$systemFirmware = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPClass='Firmware'" -ErrorAction Stop |
+				Where-Object { @($_.CompatibleID) -contains 'UEFI\CC_00010001' })
+			if ($systemFirmware.Count -ne 1) { return [string]::Empty }
+
+			$raw = $null
+			foreach ($hardwareId in @($systemFirmware[0].HardwareID)) {
+				if ($hardwareId -match '&REV_([0-9A-Fa-f]{1,8})$') {
+					$raw = [Convert]::ToUInt32($Matches[1], 16)
+					break
+				}
+			}
+			if (($null -eq $raw) -and ($systemFirmware[0].DeviceID -match '(\{[0-9A-Fa-f\-]{36}\})')) {
+				$resourceKey = Join-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FirmwareResources' $Matches[1]
+				$raw = (Get-ItemProperty -Path $resourceKey -Name 'Version' -ErrorAction SilentlyContinue).Version
+			}
+			if ($null -eq $raw) { return [string]::Empty }
+
+			$value = [uint32]$raw
+			$major = [int]($value -shr 16)
+			$minor = [int]($value -band 0xFFFF)
+			if (($major -lt 1) -or ($minor -gt 0xFF)) { return [string]::Empty }
+			return "$major.$minor"
+		} catch {
+			Write-CMLogEntry -Value "Unable to read Lenovo System Firmware version: $($_.Exception.Message)" -Severity 2
+			return [string]::Empty
+		}
 	}
 
 	function Set-NewBIOSAvailableFlag {
@@ -1810,7 +1937,7 @@ public class DATPinnedCertificateValidation
 										Write-CMLogEntry -Value "An error occurred while downloading the BIOS update (single package match). Error message: $($_.Exception.Message)" -Severity 3; exit 14
 									}
 								} else {
-									Write-CMLogEntry -Value "BIOS is already up to date with the latest $($PackageList[0].PackageVersion) version" -Severity 1
+									Write-CMLogEntry -Value "BIOS is already up to date with the latest $($PackageList[0].Version) version" -Severity 1
 								}
 							} else {
 								if ($Script:ForceBIOSDownload -eq $true) {
@@ -1855,6 +1982,8 @@ public class DATPinnedCertificateValidation
 							# Select-Object -First 1 reductions above collapse $PackageList to a scalar.
 							$PackageList = @($PackageList | Where-Object { $null -ne $_ })
 							if ($PackageList.Count -eq 1) {
+								Set-BIOSPackageVariables -Package $PackageList[0]
+
 								# Check if BIOS package is newer than currently installed
 								if ($ComputerManufacturer -match "Dell") {
 									Compare-BIOSVersion -AvailableBIOSVersion $PackageList[0].Version -ComputerManufacturer $ComputerManufacturer
@@ -2000,6 +2129,11 @@ public class DATPinnedCertificateValidation
 		# Get existing BIOS version
 		$CurrentBIOSVersion = (Get-CimInstance -ClassName Win32_BIOS | Select-Object -ExpandProperty SMBIOSBIOSVersion).Trim()
 		Write-CMLogEntry -Value "Current BIOS version determined as: $($CurrentBIOSVersion)" -Severity 1
+
+		# The installed BIOS version as Windows reports it, for later steps such as a custom error dialog (ModernDriverManagement issue #347)
+		if ($PSCmdLet.ParameterSetName -notlike "Debug") {
+			Set-TSVariableList -Variables ([ordered]@{ MDMBIOSCurrentVersion = $CurrentBIOSVersion })
+		}
 		$ComputerData = $ComputerData | Select-Object -first 1
 
 		# Determine if a newer BIOS release is available
