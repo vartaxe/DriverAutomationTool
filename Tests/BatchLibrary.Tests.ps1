@@ -1,8 +1,10 @@
 BeforeAll {
     $script:LibraryPath = Join-Path $PSScriptRoot '..\.github\skills\batch-files\assets\library.txt'
     $script:ExecutablePath = Join-Path $PSScriptRoot ("PadRight-library-{0}.cmd" -f [guid]::NewGuid().ToString('N'))
-    $script:HelpExecutablePath = Join-Path $PSScriptRoot ("Help-library-{0}.cmd" -f [guid]::NewGuid().ToString('N'))
+    $script:HelpDirectory = Join-Path $env:TEMP ("batch!library-{0}" -f [guid]::NewGuid().ToString('N'))
+    $script:HelpExecutablePath = Join-Path $script:HelpDirectory 'Help-library.cmd'
     $script:RunnerPath = Join-Path $PSScriptRoot ("PadRight-runner-{0}.cmd" -f [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $script:HelpDirectory | Out-Null
     $library = [IO.File]::ReadAllText($script:LibraryPath, [Text.Encoding]::UTF8)
     $library = [regex]::Replace($library, "`r`n|`r|`n", "`r`n")
     [IO.File]::WriteAllText($script:ExecutablePath, $library, [Text.Encoding]::ASCII)
@@ -32,22 +34,28 @@ BeforeAll {
         param(
             [Parameter(Mandatory)]
             [ValidateSet('Early', 'Normal')]
-            [string]$ReturnPath
+            [string]$ReturnPath,
+            [switch]$EnableDelayedExpansion
         )
 
         $library = [IO.File]::ReadAllText($script:LibraryPath, [Text.Encoding]::UTF8)
         $library = [regex]::Replace($library, "`r`n|`r|`n", "`r`n")
         $helpLineCount = if ($ReturnPath -eq 'Normal') { '9999' } else { '17' }
-        $library = $library.Replace('set "_helpLinesMyLib=17"', "set `"_helpLinesMyLib=$helpLineCount`"")
+        $library = $library.Replace('set "_helpLinesMyLib=20"', "set `"_helpLinesMyLib=$helpLineCount`"")
         [IO.File]::WriteAllText($script:HelpExecutablePath, $library, [Text.Encoding]::ASCII)
 
         $lines = @(
             '@echo off'
             'set "_line=caller-value"'
-            ('call "{0}" /?' -f $script:HelpExecutablePath)
-            'if "%_line%"=="caller-value" echo CALLER_LINE_PRESERVED'
-            'if not "%_line%"=="caller-value" echo CALLER_LINE_CHANGED'
         )
+        if ($EnableDelayedExpansion) {
+            $lines += 'setlocal EnableDelayedExpansion'
+        } else {
+            $lines += 'setlocal DisableDelayedExpansion'
+        }
+        $lines += ('call "{0}" -h' -f $script:HelpExecutablePath)
+        $lines += 'if "%_line%"=="caller-value" echo CALLER_LINE_PRESERVED'
+        $lines += 'if not "%_line%"=="caller-value" echo CALLER_LINE_CHANGED'
         [System.IO.File]::WriteAllLines($script:RunnerPath, $lines, [System.Text.Encoding]::ASCII)
         $output = @(& $env:ComSpec /d /c $script:RunnerPath 2>&1 | ForEach-Object { "$_" })
         [pscustomobject]@{
@@ -133,13 +141,21 @@ BeforeAll {
 
 AfterAll {
     Remove-Item -LiteralPath $script:RunnerPath, $script:ExecutablePath, $script:HelpExecutablePath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $script:HelpDirectory -Force -Recurse -ErrorAction SilentlyContinue
 }
 
 Describe 'Batch library padRight' {
-    It 'preserves the caller _line variable when help returns early' {
+    It 'displays help from a path containing ! and preserves the caller _line when help returns early' {
         $result = Invoke-HelpLibrary -ReturnPath 'Early'
+        $result.Output | Should -Match 'trimWhitespace'
         $result.Output | Should -Match 'CALLER_LINE_PRESERVED'
         $result.Output | Should -Not -Match 'CALLER_LINE_CHANGED'
+    }
+
+    It 'cannot resolve a library path containing ! when caller delayed expansion is enabled' {
+        $result = Invoke-HelpLibrary -ReturnPath 'Early' -EnableDelayedExpansion
+        $result.Output | Should -Match 'The system cannot find the path specified'
+        $result.Output | Should -Not -Match 'trimWhitespace'
     }
 
     It 'preserves the caller _line variable when help returns normally' {

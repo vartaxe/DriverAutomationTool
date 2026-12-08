@@ -4,6 +4,7 @@ REM myLib
 ::
 ::  usage: call myLib [function] [args...]
 ::   Functions:
+::     -h                                  Show this help
 ::     trimWhitespace  [inputVar]            Trim leading/trailing spaces
 ::     toLower         [inputVar]            Convert value to lowercase
 ::     getTimestamp     [outputVar]           Get current date-time stamp
@@ -11,19 +12,21 @@ REM myLib
 ::     padRight         [string] [width]     Right-pad a string with spaces
 ::
 ::  examples:
+::   > call myLib -h
 ::   > set "myVar=  Hello World  "
 ::   > call myLib trimWhitespace myVar
 ::   > call myLib getTimestamp _now
 ::   > call myLib logMessage INFO "Acme Corp backup started"
+::  Keep delayed expansion disabled while parsing CALL if the library path contains !.
 ::
-set "_helpLinesMyLib=17"
+set "_helpLinesMyLib=20"
 
 :: ========================================================================
 :: TEMPLATE INSTRUCTIONS
 :: 1. Find/Replace "myLib" with your library name (camelCase).
 :: 2. Find/Replace "MyLib" with your library name (PascalCase).
 :: 3. Add your own :_funcNameMyLib labels below.
-:: 4. Update the help block above (lines 2-17) for your library.
+:: 4. Update the help block above (lines 2-20) for your library.
 :: 5. Add any new variables to :_removeBatchVariablesMyLib.
 :: ========================================================================
 
@@ -68,11 +71,6 @@ endlocal & set "_funcMyLib=%_funcMyLib%" & set "_argOneMyLib=%_argOneMyLib%" & s
 call :_setSuccessMyLib
 set "_resultMyLib=0"
 
-if "%_funcMyLib%"=="/?" (
-    call :_showHelpMyLib
-    call set "_resultMyLib=%%ERRORLEVEL%%"
-    goto _removeBatchVariablesMyLib
-)
 if /i "%_funcMyLib%"=="-h" (
     call :_showHelpMyLib
     call set "_resultMyLib=%%ERRORLEVEL%%"

@@ -432,6 +432,8 @@ command > NUL 2>&1          & REM Discard all output
 
 Keep delayed expansion disabled while forwarding `%*` and reading `%~1`/`%~2`; enabled delayed expansion can consume literal `!` in those arguments. If a later block needs delayed expansion for unrelated loop or counter state, enable it only after argument parsing and keep user-supplied values out of delayed-expansion reads.
 
+When calling a library by a path containing `!`, the caller must also have delayed expansion disabled while CMD parses the `CALL` command. Disabling it inside the library is too late to protect the path.
+
 ```bat
 @echo off
 setlocal DisableDelayedExpansion
