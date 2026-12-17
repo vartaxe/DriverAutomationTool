@@ -25,10 +25,15 @@ jobs:
         run: |
           winget install --exact --id MasterPackager.MasterPackagerDev --accept-package-agreements --accept-source-agreements
           if ($LASTEXITCODE -ne 0) { throw "mpdev installation failed with exit code $LASTEXITCODE" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           $mpdev = Get-Command mpdev -ErrorAction SilentlyContinue
           if (-not $mpdev) {
-            throw 'mpdev.exe is not on PATH after installation.'
+            $found = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA -Filter mpdev.exe -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if (-not $found) { throw 'mpdev.exe was not found after installation.' }
+            $mpdev = [pscustomobject]@{ Source = $found.FullName }
           }
+          Split-Path -Parent $mpdev.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build MSI
         shell: powershell
