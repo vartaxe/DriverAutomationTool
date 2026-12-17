@@ -109,6 +109,7 @@ jobs:
           if ($stats.malicious -ge 3) { throw 'VirusTotal: three or more engines flagged the MSI as malicious.' }
 
       - name: Upload unsigned MSI
+        if: ${{ !cancelled() && hashFiles('output/*.msi') != '' }}
         # actions/upload-artifact v7.0.2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: upload
