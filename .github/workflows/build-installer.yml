@@ -1,0 +1,62 @@
+name: Build installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msi:
+    name: Build MSI
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Master Packager Dev
+        shell: powershell
+        run: |
+          winget install --exact --id MasterPackager.MasterPackagerDev --accept-package-agreements --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw "mpdev installation failed with exit code $LASTEXITCODE" }
+          $mpdev = Get-Command mpdev -ErrorAction SilentlyContinue
+          if (-not $mpdev) {
+            throw 'mpdev.exe is not on PATH after installation.'
+          }
+
+      - name: Build MSI
+        shell: powershell
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $version = if ($env:REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { '0.0.0' }
+          mpdev build installer/package.json --working-dir "$env:GITHUB_WORKSPACE" --properties "`$.version=$version"
+          if ($LASTEXITCODE -ne 0) { throw "mpdev build failed with exit code $LASTEXITCODE" }
+
+      - name: Upload unsigned MSI
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: msi-unsigned
+          path: output/*.msi
+          if-no-files-found: error
+
+      - name: Sign MSI with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        # signpath/github-action-submit-signing-request v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
