@@ -1,0 +1,171 @@
+name: Build installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  msi:
+    name: Build MSI
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Master Packager Dev
+        shell: powershell
+        run: |
+          winget install --exact --id MasterPackager.MasterPackagerDev --accept-package-agreements --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw "mpdev installation failed with exit code $LASTEXITCODE" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $mpdev = Get-Command mpdev -ErrorAction SilentlyContinue
+          if (-not $mpdev) {
+            $found = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA -Filter mpdev.exe -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if (-not $found) { throw 'mpdev.exe was not found after installation.' }
+            $mpdev = [pscustomobject]@{ Source = $found.FullName }
+          }
+          Split-Path -Parent $mpdev.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Verify bundled third-party binaries
+        shell: powershell
+        run: |
+          $expected = @{
+            'Driver Automation Tool\Tools\Wimlib\wimlib-imagex.exe' = '34c0c4165591ad1f592837ed99d08273c58d6ed3fe0ed6360cf34e7b0739b353'
+            'Driver Automation Tool\Tools\Wimlib\libwim-15.dll'     = 'ba853ee1e3fc5f5798581f02e8e066ba07a0a2375f0bf444fe981431fd508495'
+            'Driver Automation Tool\Tools\IntuneWinAppUtil.exe'     = 'c1ba45b5cb939e84af064bb7ff4b38fb3dfe33c8dc1078fd9b157672eae671f6'
+          }
+          $failures = foreach ($relative in $expected.Keys) {
+            $actual = (Get-FileHash -LiteralPath (Join-Path $env:GITHUB_WORKSPACE $relative) -Algorithm SHA256).Hash
+            if ($actual -ne $expected[$relative]) { "$relative expected $($expected[$relative]) but found $actual" }
+          }
+          $unlisted = Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE 'Driver Automation Tool') -Recurse -File -Include '*.exe', '*.dll' |
+            ForEach-Object { $_.FullName.Substring($env:GITHUB_WORKSPACE.Length + 1) } |
+            Where-Object { -not $expected.ContainsKey($_) }
+          if ($unlisted) { $failures += $unlisted | ForEach-Object { "$_ is not in the approved binary list" } }
+          if ($failures) { $failures | ForEach-Object { Write-Error $_ }; exit 1 }
+
+      - name: Build MSI
+        shell: powershell
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $buildArgs = @('build', 'installer/package.json', '--working-dir', $env:GITHUB_WORKSPACE)
+          if ($env:REF_TYPE -eq 'tag' -and $env:REF_NAME -match '^v(\d+\.\d+\.\d+)') {
+            $buildArgs += @('--properties', "`$.version=$($Matches[1])")
+          }
+          mpdev @buildArgs
+          if ($LASTEXITCODE -ne 0) { throw "mpdev build failed with exit code $LASTEXITCODE" }
+
+      - name: Scan MSI with Microsoft Defender
+        shell: powershell
+        run: |
+          if (-not (Get-Command Start-MpScan -ErrorAction SilentlyContinue) -or -not (Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusEnabled) {
+            throw 'Microsoft Defender is not available on this runner.'
+          }
+          Update-MpSignature -ErrorAction SilentlyContinue
+          $msi = (Get-ChildItem -Path output -Filter *.msi | Select-Object -First 1).FullName
+          Start-MpScan -ScanType CustomScan -ScanPath $msi
+          $threats = Get-MpThreatDetection | Where-Object { $_.Resources -match [regex]::Escape($msi) }
+          if ($threats) {
+            $threats | Format-List
+            throw 'Microsoft Defender reported a threat in the MSI.'
+          }
+
+      - name: Scan MSI with VirusTotal
+        shell: pwsh
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if (-not $env:VT_API_KEY) { Write-Host 'VT_API_KEY is not set; skipping VirusTotal scan.'; exit 0 }
+          $msi = Get-ChildItem -Path output -Filter *.msi | Select-Object -First 1
+          $headers = @{ 'x-apikey' = $env:VT_API_KEY }
+          $uploadUri = 'https://www.virustotal.com/api/v3/files'
+          if ($msi.Length -gt 32MB) {
+            $uploadUri = (Invoke-RestMethod -Uri 'https://www.virustotal.com/api/v3/files/upload_url' -Headers $headers).data
+          }
+          $upload = Invoke-RestMethod -Method Post -Uri $uploadUri -Headers $headers -Form @{ file = $msi }
+          $analysisId = $upload.data.id
+          $stats = $null
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 20
+            $analysis = Invoke-RestMethod -Uri "https://www.virustotal.com/api/v3/analyses/$analysisId" -Headers $headers
+            if ($analysis.data.attributes.status -eq 'completed') { $stats = $analysis.data.attributes.stats; break }
+          }
+          if (-not $stats) { throw 'VirusTotal analysis did not complete in time.' }
+          $summary = "VirusTotal: malicious=$($stats.malicious) suspicious=$($stats.suspicious) harmless=$($stats.harmless) undetected=$($stats.undetected)"
+          Write-Host $summary
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          if ($stats.malicious -ge 3) { throw 'VirusTotal: three or more engines flagged the MSI as malicious.' }
+
+      - name: Upload unsigned MSI
+        if: ${{ !cancelled() && hashFiles('output/*.msi') != '' }}
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          name: msi-unsigned
+          path: output/*.msi
+          if-no-files-found: error
+
+      - name: Sign MSI with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        # signpath/github-action-submit-signing-request v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Upload signed MSI
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: msi-signed
+          path: signed/*.msi
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: msi
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download MSI
+        # actions/download-artifact v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && 'msi-signed' || 'msi-unsigned' }}
+          path: release
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          SIGNED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        run: |
+          cd release
+          sha256sum *.msi > SHA256SUMS.txt
+          flags=()
+          [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+          if [[ "$SIGNED" == 'true' ]]; then status='Signed.'; else status='**Unsigned**: Windows SmartScreen will warn.'; fi
+          gh release create "$TAG" *.msi SHA256SUMS.txt "${flags[@]}" --verify-tag --title "$TAG" \
+            --notes "Per-machine x64 MSI built by the build-installer workflow. $status Silent install: msiexec /i <file>.msi /qn /norestart. Verify the download against SHA256SUMS.txt. Licensed under PolyForm Shield 1.0.0."
