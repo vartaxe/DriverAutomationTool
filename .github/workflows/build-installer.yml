@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -39,9 +40,13 @@ jobs:
         shell: powershell
         env:
           REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          $version = if ($env:REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { '0.0.0' }
-          mpdev build installer/package.json --working-dir "$env:GITHUB_WORKSPACE" --properties "`$.version=$version"
+          $buildArgs = @('build', 'installer/package.json', '--working-dir', $env:GITHUB_WORKSPACE)
+          if ($env:REF_TYPE -eq 'tag' -and $env:REF_NAME -match '^v(\d+\.\d+\.\d+)') {
+            $buildArgs += @('--properties', "`$.version=$($Matches[1])")
+          }
+          mpdev @buildArgs
           if ($LASTEXITCODE -ne 0) { throw "mpdev build failed with exit code $LASTEXITCODE" }
 
       - name: Upload unsigned MSI
@@ -65,3 +70,12 @@ jobs:
           github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed
+
+      - name: Upload signed MSI
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: msi-signed
+          path: signed/*.msi
+          if-no-files-found: error

@@ -20,9 +20,9 @@
     {
       "target": "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       "name": "Driver Automation Tool",
-      "arguments": "-NoProfile -ExecutionPolicy Bypass -File \"Start-DriverAutomationTool.ps1\"",
+      "arguments": "-NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WorkingDirectory (Get-Location).Path -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File Start-DriverAutomationTool.ps1'\"",
       "workingDirectory": "$.installDir",
-      "icon": "$.installDir\\Branding\\DATLogo.ico"
+      "icon": "Driver Automation Tool\\Branding\\DATLogo.ico"
     }
   ],
   "msi": {
