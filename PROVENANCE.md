@@ -53,10 +53,11 @@ adaptation before being treated as synchronized.
 - Bundled wimlib and related components retain the license notices under
   `Driver Automation Tool/Tools/Wimlib`. Microsoft tooling retains its original
   distribution terms; inclusion is not a claim of ownership.
-- Active fork maintenance is consolidated in this repository. The standalone
-  ModernDriverManagement and ModernBIOSManagement forks remain archived
-  compatibility/provenance sources. Their `v1.0.0` archive baselines do not
-  represent newly validated driver/firmware products.
+- DriverAutomationTool, ModernDriverManagement, and ModernBIOSManagement are
+  independently maintained projects. Bundling reviewed deployment scripts in
+  DAT does not retire or archive the standalone forks. Fork status, baseline
+  tags, and quiet commit periods do not make a repository historical-only.
+  Baseline tags such as `v1.0.0` record provenance, not hardware certification.
 
 Offline parser and regression checks do not certify the complete legacy source,
 vendor payloads, WPF interaction, firmware flashing, Windows servicing, or live

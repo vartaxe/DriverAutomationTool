@@ -1,8 +1,11 @@
 # Consolidated ConfigMgr deployment scripts
 
-This repository is now the canonical maintained home for the ConfigMgr driver and
-BIOS package selectors and the four vendor BIOS apply scripts. The consolidation
-preserves the maintained standalone forks at these reviewed revisions:
+This repository is the canonical maintained home for the copies of the ConfigMgr
+driver and BIOS package selectors and four vendor BIOS apply scripts bundled
+with DAT. ModernDriverManagement and ModernBIOSManagement remain independently
+maintained projects, not historical-only archives. The revisions below record
+reviewed sources for DAT's bundled copies, not the current heads or maintenance
+status of the standalone forks:
 
 | DAT artifact set | Source project | Pinned maintenance baseline |
 |---|---|---|
