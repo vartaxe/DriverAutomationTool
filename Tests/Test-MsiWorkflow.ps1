@@ -24,6 +24,36 @@ Assert-Contains $workflow "REF_TYPE: `${{ github.event_name == 'pull_request' &&
     'PR merge ref is treated as a branch'
 Assert-Contains $workflow 'persist-credentials: false' 'checkout does not persist credentials'
 
+$smokeStep = @'
+      - name: Smoke test MSI install and uninstall
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: powershell
+        run: .\installer\Test-MsiInstall.ps1
+'@
+if (-not $workflow.Replace("`r`n", "`n").Contains($smokeStep.Replace("`r`n", "`n"))) {
+    throw 'FAILED: MSI smoke test must run only for pull requests'
+}
+$smoke = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'installer\Test-MsiInstall.ps1') -Raw
+foreach ($required in @(
+    '$env:GITHUB_ACTIONS -ne ''true''',
+    '$env:GITHUB_EVENT_NAME -ne ''pull_request''',
+    '$env:RUNNER_ENVIRONMENT -ne ''github-hosted''',
+    'Refusing to overwrite an existing installation directory',
+    '(Get-MsiProductState) -ne -1',
+    "InvokeMember('ProductState', 'GetProperty'",
+    "'/i',",
+    "'/x', `$productCode",
+    "'/qn', '/norestart'",
+    'Start-DriverAutomationTool.ps1',
+    'Modules\DriverAutomationToolCore\DriverAutomationToolCore.psd1',
+    'UI\MainApplication.ps1',
+    'if ($installAttempted -and -not $uninstallVerified)',
+    "Invoke-MsiExec -Operation 'MSI cleanup'"
+)) {
+    Assert-Contains $smoke $required "smoke test contains $required"
+}
+Write-Host 'PASS: MSI smoke test is PR-only and has preflight and cleanup guards'
+
 $eventGuard = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
 $stepConditions = @{
     'Scan MSI with VirusTotal' = "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"

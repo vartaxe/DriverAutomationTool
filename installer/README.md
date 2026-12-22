@@ -8,11 +8,11 @@ Installer may not treat one such prerelease as an upgrade to another. Do not
 rely on same-version prerelease upgrades without verifying the actual installer
 behavior.
 
-The regression tests validate version resolution and release-tag classification,
-not Windows Installer servicing. Before relying on a release, test real MSI
-installation, upgrade, and uninstall behavior on a disposable Windows system.
-Include upgrades between prereleases with the same numeric version and from a
-prerelease to the corresponding stable version.
+Pull request builds run a silent install/uninstall smoke test on a disposable
+GitHub-hosted runner. This does not test the application's elevation or UAC
+experience, nor MSI upgrades. Before relying on a release, test those scenarios
+on a disposable Windows system, including upgrades between prereleases with the
+same numeric version and from a prerelease to the corresponding stable version.
 
 Installer-related pull requests build an unsigned MSI on GitHub-hosted Windows
 runners. They do not invoke VirusTotal or SignPath or publish a release. The

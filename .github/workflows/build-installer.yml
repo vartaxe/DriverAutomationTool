@@ -90,6 +90,11 @@ jobs:
             throw 'Microsoft Defender reported a threat in the MSI.'
           }
 
+      - name: Smoke test MSI install and uninstall
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: powershell
+        run: .\installer\Test-MsiInstall.ps1
+
       - name: Scan MSI with VirusTotal
         if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         shell: pwsh
