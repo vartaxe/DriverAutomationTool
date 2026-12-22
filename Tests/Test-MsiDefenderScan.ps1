@@ -4,6 +4,7 @@ Import-Module Microsoft.PowerShell.Utility
 Import-Module Microsoft.PowerShell.Management
 . (Join-Path $repoRoot 'installer\Invoke-MsiDefenderScan.ps1')
 $actualRepair = ${function:Invoke-DefenderWmiSchemaRepair}
+$actualServiceRecovery = ${function:Start-DefenderServiceAfterUnavailable}
 
 function Get-MpComputerStatus { [CmdletBinding()]param() return [pscustomobject]@{ AntivirusEnabled = $script:enabled } }
 function Update-MpSignature {
@@ -46,6 +47,18 @@ function Get-MpThreatDetection {
     if ($script:threatFails) { throw 'threat query failed' }
     if ($script:detected) { return [pscustomobject]@{ Resources = @('file:C:\mock\package.msi') } }
 }
+function Get-Service {
+    [CmdletBinding()]param([string]$Name)
+    if ($Name -ne 'WinDefend') { throw "unexpected service: $Name" }
+    return [pscustomobject]@{ Status = $script:defenderServiceStatus }
+}
+function Start-Service {
+    [CmdletBinding()]param([string]$Name)
+    if ($Name -ne 'WinDefend') { throw "unexpected service: $Name" }
+    $script:defenderServiceStartCalls++
+    if ($script:serviceStartFails) { throw 'service start failed' }
+    $script:defenderServiceStatus = 'Running'
+}
 function Invoke-DefenderWmiSchemaRepair {
     $script:repairCalls++
     if ($script:repairFails) { throw 'schema repair failed' }
@@ -54,7 +67,7 @@ function Reset-Mocks {
     $script:enabled = $true
     $script:fileExists = $true
     $script:hashChanged = $false
-    $script:updateErrors = @($null, $null)
+    $script:updateErrors = @($null, $null, $null)
     $script:scanErrors = @('', '')
     $script:repairFails = $false
     $script:threatFails = $false
@@ -64,6 +77,9 @@ function Reset-Mocks {
     $script:repairCalls = 0
     $script:threatCalls = 0
     $script:hashCalls = 0
+    $script:defenderServiceStatus = 'Stopped'
+    $script:defenderServiceStartCalls = 0
+    $script:serviceStartFails = $false
 }
 function Assert-Equal {
     param ($Actual, $Expected, [string]$Description)
@@ -84,6 +100,10 @@ $path = 'C:\mock\package.msi'
 $providerError = 'HRESULT 0x80041013,Start-MpScan'
 $rpcError = @{ Id = 'rpc'; Message = 'The remote procedure call failed.' }
 $otherUpdateError = @{ Id = 'other'; Message = 'signature update failed' }
+$originalActions = $env:GITHUB_ACTIONS
+$originalRunner = $env:RUNNER_ENVIRONMENT
+$env:GITHUB_ACTIONS = 'true'
+$env:RUNNER_ENVIRONMENT = 'github-hosted'
 Reset-Mocks
 Invoke-MsiDefenderScan -Path $path
 Assert-Equal $script:scanCalls 1 'clean scan runs once'
@@ -147,6 +167,27 @@ Assert-Equal $script:scanCalls 1 'successful update retry still requires the sca
 Assert-Equal $script:threatCalls 1 'successful update retry still requires threat history'
 
 Reset-Mocks
+$script:updateErrors = @($rpcError, @{ Id = 'HRESULT 0x800106ba,Update-MpSignature'; Message = 'service unavailable' }, $null)
+Invoke-MsiDefenderScan -Path $path
+Assert-Equal $script:updateCalls 3 'service-unavailable result after schema repair gets one service recovery retry'
+Assert-Equal $script:repairCalls 1 'combined RPC and service recovery uses only one schema repair'
+Assert-Equal $script:defenderServiceStartCalls 1 'service recovery starts WinDefend once'
+Assert-Equal $script:scanCalls 1 'service recovery still requires a successful scan'
+
+Reset-Mocks
+$script:updateErrors = @(@{ Id = 'HRESULT 0x800106ba,Update-MpSignature'; Message = 'service unavailable' }, $null)
+Invoke-MsiDefenderScan -Path $path
+Assert-Equal $script:updateCalls 2 'service-unavailable update retries once after service recovery'
+Assert-Equal $script:repairCalls 0 'service-unavailable update does not trigger schema repair'
+Assert-Equal $script:defenderServiceStartCalls 1 'service-unavailable update starts WinDefend once'
+
+Reset-Mocks
+$script:updateErrors = @(@{ Id = 'HRESULT 0x800106ba,Update-MpSignature'; Message = 'service unavailable' }, $null)
+$script:serviceStartFails = $true
+Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'service recovery failed' 'failed Defender service start fails closed'
+Assert-Equal $script:scanCalls 0 'failed service start prevents scan'
+
+Reset-Mocks
 $script:updateErrors = @(@{ Id = 'HRESULT 0x800706BE,Update-MpSignature'; Message = 'RPC error' }, $null)
 Invoke-MsiDefenderScan -Path $path
 Assert-Equal $script:repairCalls 1 'specific RPC HRESULT triggers one repair'
@@ -164,7 +205,7 @@ Assert-Equal $script:repairCalls 0 'unrecognized update message does not trigger
 
 Reset-Mocks
 $script:updateErrors = @($rpcError, $rpcError)
-Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'signature update failed after schema repair' 'update retry failure fails closed'
+Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'signature update failed after recovery' 'update retry failure fails closed'
 Assert-Equal $script:updateCalls 2 'failed update is attempted no more than twice'
 Assert-Equal $script:repairCalls 1 'failed update retry does not repeat repair'
 Assert-Equal $script:scanCalls 0 'failed update retry prevents scan'
@@ -206,6 +247,7 @@ try {
     $env:GITHUB_ACTIONS = 'false'
     $env:RUNNER_ENVIRONMENT = 'github-hosted'
     Assert-Failure { & $actualRepair } 'restricted to GitHub-hosted' 'repair refuses execution outside GitHub Actions'
+    Assert-Failure { & $actualServiceRecovery } 'restricted to GitHub-hosted' 'service recovery refuses execution outside GitHub Actions'
 
     function Get-ChildItem {
         [CmdletBinding()]param($LiteralPath, [switch]$Directory)
@@ -217,6 +259,13 @@ try {
     }
     $env:GITHUB_ACTIONS = 'true'
     $env:RUNNER_ENVIRONMENT = 'github-hosted'
+    $script:defenderServiceStatus = 'Stopped'
+    $script:defenderServiceStartCalls = 0
+    & $actualServiceRecovery
+    Assert-Equal $script:defenderServiceStartCalls 1 'hosted recovery starts a stopped Defender service'
+    $script:defenderServiceStatus = 'Running'
+    Assert-Failure { & $actualServiceRecovery } 'refusing to restart it' 'service recovery refuses to restart a running Defender service'
+    Assert-Equal $script:defenderServiceStartCalls 1 'running Defender service is never restarted'
     $script:signature = [pscustomobject]@{
         Status = 'NotSigned'
         SignerCertificate = $null
@@ -237,5 +286,7 @@ if (-not $workflow.Contains('run: .\installer\Invoke-MsiDefenderScan.ps1') -or
     $workflow.IndexOf('name: Scan MSI with Microsoft Defender') -ge $workflow.IndexOf('name: Smoke test MSI install and uninstall')) {
     throw 'FAILED: smoke test must remain after the Defender scan gate'
 }
+$env:GITHUB_ACTIONS = $originalActions
+$env:RUNNER_ENVIRONMENT = $originalRunner
 Write-Host 'PASS: workflow retains the Defender gate before the smoke test'
 Write-Host 'Defender scan regression harness completed without invoking Defender or changing its settings.'

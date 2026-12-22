@@ -25,7 +25,10 @@ receive GitHub's reduced token permissions and no repository secrets by default.
 The Defender gate fails if signature update, scan, or threat-history retrieval
 fails. For the observed signature-update RPC failure, or a specific WMI
 provider failure, a GitHub-hosted runner attempts at most one signed Defender
-WMI schema registration and retries the failed operation once. The update,
-original scan, and threat-history check must all succeed; registration success
-alone is never treated as a successful scan. Schema registration may not fix an
-RPC failure.
+WMI schema registration and retries the failed operation once. If that retry
+reports Defender service-unavailable (`0x800106ba`), the runner starts
+`WinDefend` only when it is stopped, then retries the signature update once;
+it never restarts a running service. The update, original scan, and
+threat-history check must all succeed; registration or service-start success
+alone is never treated as a successful scan. Schema registration or starting
+the service may not resolve the runner failure.
