@@ -18,15 +18,15 @@ and publish a SHA256 checksum for the ZIP itself.
 |---|---|
 | Version | `10.5.9.0` |
 | Generated (UTC) | 2026-12-22 13:42:46 |
-| Files | 20 |
+| Files | 21 |
 | Algorithm | SHA256 |
 
 ## Entry Points
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 26.7 | `E2C7DEFA335E6891E5D4BF82DC23BD66BDCFAE323D5AB833D6C5E632863BDAD0` |
-| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 48.5 | `249BB62B0EB8422B41AF9C8E7E593BC086C4A80CF60ACBAAD2919A1830889D77` |
+| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 27.0 | `934332E424CC120CC5C47552AF547E2A9C1487D3EE4DD611D6B1276975BB7CFD` |
+| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 50.6 | `6D3EA7171BC4967B167697416068BEC47F5ABA89A163504754165EB071731349` |
 
 ## Core Module
 
@@ -34,6 +34,7 @@ and publish a SHA256 checksum for the ZIP itself.
 |------|------|-----------|--------|
 | DriverAutomationToolCore.psd1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psd1` | 9.6 | `3AA6C878ACA3EBE6327FDFF84A0ED600D4D6F75BB4B0045ED3A0D093C70D7C05` |
 | DriverAutomationToolCore.psm1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psm1` | 2002.8 | `9B0F74ABAF6FE018D3C0EA65F4FCDD3BBE6500D224735F0ECDAB3391530886C4` |
+| DAT.ConsoleUI.psm1 | `Modules/DAT.ConsoleUI/DAT.ConsoleUI.psm1` | 15.9 | `789D30027AE66B2FA50D36A157BC12B1C85FF1E8029756ECF1D3809DF6C505D5` |
 | Deploy-BIOSPassword-Detection.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Detection.ps1` | 1.8 | `84E55B09DA36DC923479C4284B17161D169B11621F91E79F48985DCAD36697C0` |
 | Deploy-BIOSPassword-Remediation.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Remediation.ps1` | 3.3 | `B52B0003365129380D71751DEA81329F1844EB307A5C55BAC8D621BCF0BFD838` |
 | Import-CMOfflinePackages.ps1 | `Modules/DriverAutomationToolCore/Templates/Import-CMOfflinePackages.ps1` | 10.1 | `0CEAEA94C1FDEA9899E1ECB59E32CC46363474DF3CB235CE2834578A8057B9DA` |
