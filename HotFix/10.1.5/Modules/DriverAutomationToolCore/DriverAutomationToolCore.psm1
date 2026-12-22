@@ -10855,33 +10855,13 @@ function Get-DATBiosCatalog {
         Write-DATLogEntry -Value "[BIOS] Catalog cache path: $cachePath" -Severity 1
         Set-DATRegistryValue -Name "RunningMessage" -Value "Downloading BIOS catalog..." -Type String
 
-        # HMAC-SHA256 request signing for GET (softfail-safe -- skipped if secret is absent or computation fails)
-        $hmacHeaders = @{}
-        try {
-            $telConfig = Get-DATTelemetryConfig
-            $hmacSecret = $null
-            if ($telConfig -and $telConfig.PSObject.Properties['hmacSecret']) {
-                $hmacSecret = $telConfig.hmacSecret
-            }
-            if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-                $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-                $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-                $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-                $sigBytes  = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($timestamp))
-                $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-                $hmac.Dispose()
-                $hmacHeaders['x-dat-signature'] = $signature
-                $hmacHeaders['x-dat-timestamp'] = $timestamp
-            }
-        } catch {
-            Write-DATLogEntry -Value "[BIOS] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-        }
+        $apiHeaders = @{ 'x-dat-version' = [string]$global:ScriptRelease }
 
         $downloaded = $false
         for ($i = 1; $i -le 3; $i++) {
             try {
                 $proxyParams = Get-DATWebRequestProxy
-                Invoke-WebRequest -Uri $catalogURL -OutFile $cachePath -Headers $hmacHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
+                Invoke-WebRequest -Uri $catalogURL -OutFile $cachePath -Headers $apiHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
                 $downloaded = $true
                 break
             } catch {
@@ -11052,33 +11032,13 @@ function Get-DATDriverCatalog {
         Write-DATLogEntry -Value "[DRIVERS] Catalog cache path: $cachePath" -Severity 1
         Set-DATRegistryValue -Name "RunningMessage" -Value "Downloading driver catalog..." -Type String
 
-        # HMAC-SHA256 request signing for GET (softfail-safe -- skipped if secret is absent or computation fails)
-        $hmacHeaders = @{}
-        try {
-            $telConfig = Get-DATTelemetryConfig
-            $hmacSecret = $null
-            if ($telConfig -and $telConfig.PSObject.Properties['hmacSecret']) {
-                $hmacSecret = $telConfig.hmacSecret
-            }
-            if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-                $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-                $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-                $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-                $sigBytes  = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($timestamp))
-                $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-                $hmac.Dispose()
-                $hmacHeaders['x-dat-signature'] = $signature
-                $hmacHeaders['x-dat-timestamp'] = $timestamp
-            }
-        } catch {
-            Write-DATLogEntry -Value "[DRIVERS] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-        }
+        $apiHeaders = @{ 'x-dat-version' = [string]$global:ScriptRelease }
 
         $downloaded = $false
         for ($i = 1; $i -le 3; $i++) {
             try {
                 $proxyParams = Get-DATWebRequestProxy
-                Invoke-WebRequest -Uri $catalogURL -OutFile $cachePath -Headers $hmacHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
+                Invoke-WebRequest -Uri $catalogURL -OutFile $cachePath -Headers $apiHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
                 $downloaded = $true
                 break
             } catch {
@@ -11908,11 +11868,14 @@ function Get-DATTelemetryConfig {
         return $script:DATTelemetryConfig
     }
 
-    $configUrl = 'https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/refs/heads/master/Data/DATAPIConfig.json'
+    $configUrl = 'https://raw.githubusercontent.com/vartaxe/DriverAutomationTool/refs/heads/main/Data/DATAPIConfig.json'
     try {
         $proxyParams = Get-DATWebRequestProxy
         if ($proxyParams -isnot [hashtable]) { $proxyParams = @{} }
         $response = Invoke-RestMethod -Uri $configUrl -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop @proxyParams
+        if ($response.PSObject.Properties['hmacSecret']) {
+            [void]$response.PSObject.Properties.Remove('hmacSecret')
+        }
         $script:DATTelemetryConfig = $response
         Write-DATLogEntry -Value "[Telemetry] Remote config loaded (apiBaseUrl: $($response.apiBaseUrl))" -Severity 1
         return $script:DATTelemetryConfig
@@ -11995,32 +11958,11 @@ function Send-DATTelemetry {
 
     $url = "$($config.apiBaseUrl)/$Endpoint"
     $json = $Body | ConvertTo-Json -Depth 5 -Compress
-    # Encode the body to UTF-8 bytes ONCE so the signed content and the bytes
-    # sent on the wire are byte-identical. Windows PowerShell 5.1 otherwise
-    # transmits a string body as Latin1, corrupting non-ASCII characters and
-    # breaking server-side HMAC verification.
+    # Encode the body to UTF-8 bytes once. Windows PowerShell 5.1 otherwise
+    # transmits a string body as Latin1 and corrupts non-ASCII characters.
     $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($json)
 
-    # HMAC-SHA256 request signing (softfail-safe -- skipped if secret is absent or computation fails)
-    $headers = @{}
-    try {
-        $hmacSecret = $null
-        if ($config -and $config.PSObject.Properties['hmacSecret']) {
-            $hmacSecret = $config.hmacSecret
-        }
-        if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-            $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-            $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-            $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-            $sigBytes  = $hmac.ComputeHash($bodyBytes)
-            $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-            $hmac.Dispose()
-            $headers['x-dat-signature'] = $signature
-            $headers['x-dat-timestamp'] = $timestamp
-        }
-    } catch {
-        Write-DATLogEntry -Value "[Telemetry] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-    }
+    $headers = @{ 'x-dat-version' = [string]$global:ScriptRelease }
 
     try {
         $proxyParams = Get-DATWebRequestProxy
@@ -12089,32 +12031,11 @@ function Send-DATFeedback {
 
     $url = "$($config.apiBaseUrl)/feedback"
     $json = $body | ConvertTo-Json -Depth 5 -Compress
-    # Encode the body to UTF-8 bytes ONCE so the signed content and the bytes
-    # sent on the wire are byte-identical. Windows PowerShell 5.1 otherwise
-    # transmits a string body as Latin1, corrupting non-ASCII characters and
-    # breaking server-side HMAC verification.
+    # Encode the body to UTF-8 bytes once. Windows PowerShell 5.1 otherwise
+    # transmits a string body as Latin1 and corrupts non-ASCII characters.
     $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($json)
 
-    # HMAC-SHA256 request signing (softfail-safe -- skipped if secret is absent or computation fails)
-    $headers = @{}
-    try {
-        $hmacSecret = $null
-        if ($config -and $config.PSObject.Properties['hmacSecret']) {
-            $hmacSecret = $config.hmacSecret
-        }
-        if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-            $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-            $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-            $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-            $sigBytes  = $hmac.ComputeHash($bodyBytes)
-            $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-            $hmac.Dispose()
-            $headers['x-dat-signature'] = $signature
-            $headers['x-dat-timestamp'] = $timestamp
-        }
-    } catch {
-        Write-DATLogEntry -Value "[Feedback] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-    }
+    $headers = @{ 'x-dat-version' = [string]$global:ScriptRelease }
 
     try {
         $proxyParams = Get-DATWebRequestProxy

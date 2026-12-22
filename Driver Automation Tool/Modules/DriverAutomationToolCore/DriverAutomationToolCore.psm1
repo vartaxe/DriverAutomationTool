@@ -43,7 +43,7 @@ if ($PSVersionTable.PSVersion.Major -le 5) {
 [version]$global:ScriptRelease = "10.5.9.0"
 $global:ScriptBuildDate = "21-12-2026"
 $global:ReleaseNotesURL = "https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/master/Data/DriverAutomationToolNotes.txt"
-$global:DATConfigUrl = "https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/refs/heads/master/Data/DATAPIConfig.json"
+$global:DATConfigUrl = "https://raw.githubusercontent.com/vartaxe/DriverAutomationTool/refs/heads/main/Data/DATAPIConfig.json"
 $OEMLinksURL = "https://raw.githubusercontent.com/maurice-daly/DriverAutomationTool/master/Data/OEMLinks.xml"
 
 # Path variables
@@ -28738,29 +28738,8 @@ function Get-DATBiosCatalog {
         Write-DATLogEntry -Value "[BIOS] Catalog cache path: $cachePath" -Severity 1
         Set-DATRegistryValue -Name "RunningMessage" -Value "Downloading BIOS catalog..." -Type String
 
-        # HMAC-SHA256 request signing for GET (softfail-safe -- skipped if secret is absent or computation
-        # fails). x-dat-version is set unconditionally (outside the HMAC block) so the API version gate
-        # can read it even when HMAC signing is skipped -- it must be present on every API call.
-        $hmacHeaders = @{ 'x-dat-version' = [string]$global:ScriptRelease }
-        try {
-            $telConfig = Get-DATTelemetryConfig
-            $hmacSecret = $null
-            if ($telConfig -and $telConfig.PSObject.Properties['hmacSecret']) {
-                $hmacSecret = $telConfig.hmacSecret
-            }
-            if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-                $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-                $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-                $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-                $sigBytes  = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($timestamp))
-                $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-                $hmac.Dispose()
-                $hmacHeaders['x-dat-signature'] = $signature
-                $hmacHeaders['x-dat-timestamp'] = $timestamp
-            }
-        } catch {
-            Write-DATLogEntry -Value "[BIOS] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-        }
+        # Public API requests include the client version for the server-side version gate.
+        $apiHeaders = @{ 'x-dat-version' = [string]$global:ScriptRelease }
 
         # Download to a temp path and move on success so a failed request (including a 426 upgrade
         # rejection) can never truncate or clobber a previously cached catalog.
@@ -28769,7 +28748,7 @@ function Get-DATBiosCatalog {
         for ($i = 1; $i -le 3; $i++) {
             try {
                 $proxyParams = Get-DATWebRequestProxy
-                Invoke-WebRequest -Uri $catalogURL -OutFile $tempDownload -Headers $hmacHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
+                Invoke-WebRequest -Uri $catalogURL -OutFile $tempDownload -Headers $apiHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
                 Move-Item -Path $tempDownload -Destination $cachePath -Force
                 $downloaded = $true
                 break
@@ -28980,29 +28959,8 @@ function Get-DATDriverCatalog {
         Write-DATLogEntry -Value "[DRIVERS] Catalog cache path: $cachePath" -Severity 1
         Set-DATRegistryValue -Name "RunningMessage" -Value "Downloading driver catalog..." -Type String
 
-        # HMAC-SHA256 request signing for GET (softfail-safe -- skipped if secret is absent or computation
-        # fails). x-dat-version is set unconditionally (outside the HMAC block) so the API version gate
-        # can read it even when HMAC signing is skipped -- it must be present on every API call.
-        $hmacHeaders = @{ 'x-dat-version' = [string]$global:ScriptRelease }
-        try {
-            $telConfig = Get-DATTelemetryConfig
-            $hmacSecret = $null
-            if ($telConfig -and $telConfig.PSObject.Properties['hmacSecret']) {
-                $hmacSecret = $telConfig.hmacSecret
-            }
-            if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-                $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-                $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-                $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-                $sigBytes  = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($timestamp))
-                $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-                $hmac.Dispose()
-                $hmacHeaders['x-dat-signature'] = $signature
-                $hmacHeaders['x-dat-timestamp'] = $timestamp
-            }
-        } catch {
-            Write-DATLogEntry -Value "[DRIVERS] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-        }
+        # Public API requests include the client version for the server-side version gate.
+        $apiHeaders = @{ 'x-dat-version' = [string]$global:ScriptRelease }
 
         # Download to a temp path and move on success so a failed request (including a 426 upgrade
         # rejection) can never truncate or clobber a previously cached catalog.
@@ -29011,7 +28969,7 @@ function Get-DATDriverCatalog {
         for ($i = 1; $i -le 3; $i++) {
             try {
                 $proxyParams = Get-DATWebRequestProxy
-                Invoke-WebRequest -Uri $catalogURL -OutFile $tempDownload -Headers $hmacHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
+                Invoke-WebRequest -Uri $catalogURL -OutFile $tempDownload -Headers $apiHeaders -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop @proxyParams
                 Move-Item -Path $tempDownload -Destination $cachePath -Force
                 $downloaded = $true
                 # The new cache now exists, so the old one is no longer needed as a fallback
@@ -30095,9 +30053,9 @@ $script:DATLastDriverManifest = $null
 function Get-DATTelemetryConfig {
     <#
     .SYNOPSIS
-        Returns the DAT API config (apiBaseUrl, endpoints, HMAC secret, kill switch, version gate).
+        Returns the DAT public API config (apiBaseUrl, endpoints, kill switch, version gate).
         Prefers the remote copy on GitHub -- the freshest source, which carries the server-controlled
-        kill switch, minimum-version gate and any rotated secret -- and caches it locally on success.
+        kill switch and minimum-version gate -- and caches it locally on success.
         If the remote fetch fails (offline, GitHub outage, HTTP 429) it falls back to the last-known-good
         local copy so the tool keeps working. Returns $null only when neither remote nor local is available.
     #>
@@ -30125,7 +30083,13 @@ function Get-DATTelemetryConfig {
     if ($LocalOnly) {
         foreach ($candidate in $localCandidates) {
             if (-not (Test-Path -LiteralPath $candidate)) { continue }
-            try { return (Get-Content -LiteralPath $candidate -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop) } catch { }
+            try {
+                $local = Get-Content -LiteralPath $candidate -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                if ($local.PSObject.Properties['hmacSecret']) {
+                    [void]$local.PSObject.Properties.Remove('hmacSecret')
+                }
+                return $local
+            } catch { }
         }
         return $null
     }
@@ -30136,6 +30100,9 @@ function Get-DATTelemetryConfig {
         if ($proxyParams -isnot [hashtable]) { $proxyParams = @{} }
         $response = Invoke-RestMethod -Uri $configUrl -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop @proxyParams
         if ($null -ne $response -and -not [string]::IsNullOrEmpty($response.apiBaseUrl)) {
+            if ($response.PSObject.Properties['hmacSecret']) {
+                [void]$response.PSObject.Properties.Remove('hmacSecret')
+            }
             $script:DATTelemetryConfig = $response
             try {
                 $dataDir = Split-Path $localPath -Parent
@@ -30159,6 +30126,9 @@ function Get-DATTelemetryConfig {
             $localRaw = Get-Content -LiteralPath $candidate -Raw -ErrorAction Stop
             $local = $localRaw | ConvertFrom-Json -ErrorAction Stop
             if ($null -ne $local -and -not [string]::IsNullOrEmpty($local.apiBaseUrl)) {
+                if ($local.PSObject.Properties['hmacSecret']) {
+                    [void]$local.PSObject.Properties.Remove('hmacSecret')
+                }
                 $script:DATTelemetryConfig = $local
                 Write-DATLogEntry -Value "[Telemetry] Using local fallback config: $candidate (apiBaseUrl: $($local.apiBaseUrl))" -Severity 2
                 return $script:DATTelemetryConfig
@@ -30328,7 +30298,7 @@ function Resolve-DATApiAuthFailure {
     $info = $null
     if (-not [string]::IsNullOrWhiteSpace($raw)) { try { $info = $raw | ConvertFrom-Json } catch { } }
     if ($null -eq $info -or -not $info.PSObject.Properties['reason']) {
-        return ' -- the API rejected the request signature (no reason returned)'
+        return ' -- the API rejected the request (no reason returned)'
     }
 
     switch ([string]$info.reason) {
@@ -30352,16 +30322,16 @@ function Resolve-DATApiAuthFailure {
                 } catch { }
             }
             $minutes = [math]::Round($drift / 60, 1)
-            return " -- this machine's clock is $drift seconds ($minutes min) $direction the API$window; correct the system time (w32tm /resync). Requests cannot be signed until it is fixed, so retrying will not help"
+            return " -- this machine's clock is $drift seconds ($minutes min) $direction the API$window; correct the system time (w32tm /resync). The server is still using legacy signature validation"
         }
         'missing_headers' {
-            return ' -- the request was sent unsigned. The API config supplied no hmacSecret: restart the DAT session to refresh it, or upgrade to a build that signs API requests'
+            return ' -- the API rejected the public request as missing an authentication header. The server must be upgraded to public API mode'
         }
         'signature_mismatch' {
-            return ' -- the signature was rejected. The cached API config may hold a rotated hmacSecret: restart the DAT session to refresh it'
+            return ' -- the API still requires legacy request signing. The server must be upgraded to public API mode'
         }
         'invalid_timestamp' {
-            return ' -- the signature timestamp was malformed'
+            return ' -- the server rejected a legacy signature timestamp and must be upgraded to public API mode'
         }
         default {
             $detail = ''
@@ -30549,33 +30519,12 @@ function Send-DATTelemetry {
 
     $url = "$($config.apiBaseUrl)/$Endpoint"
     $json = $Body | ConvertTo-Json -Depth 5 -Compress
-    # Encode the body to UTF-8 bytes ONCE so the signed content and the bytes
-    # sent on the wire are byte-identical. Windows PowerShell 5.1 otherwise
-    # transmits a string body as Latin1, corrupting non-ASCII characters and
-    # breaking server-side HMAC verification.
+    # Encode the body to UTF-8 bytes once. Windows PowerShell 5.1 otherwise transmits
+    # a string body as Latin1 and corrupts non-ASCII characters.
     $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($json)
 
-    # HMAC-SHA256 request signing (softfail-safe -- skipped if secret is absent or computation fails).
-    # x-dat-version is set unconditionally so the API version gate always sees it, even when HMAC is skipped.
+    # Public API mode has no client-shared secret. The version header drives the API version gate.
     $headers = @{ 'x-dat-version' = [string]$global:ScriptRelease }
-    try {
-        $hmacSecret = $null
-        if ($config -and $config.PSObject.Properties['hmacSecret']) {
-            $hmacSecret = $config.hmacSecret
-        }
-        if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-            $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-            $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-            $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-            $sigBytes  = $hmac.ComputeHash($bodyBytes)
-            $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-            $hmac.Dispose()
-            $headers['x-dat-signature'] = $signature
-            $headers['x-dat-timestamp'] = $timestamp
-        }
-    } catch {
-        Write-DATLogEntry -Value "[Telemetry] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-    }
 
     try {
         $proxyParams = Get-DATWebRequestProxy
@@ -30648,33 +30597,12 @@ function Send-DATFeedback {
 
     $url = "$($config.apiBaseUrl)/feedback"
     $json = $body | ConvertTo-Json -Depth 5 -Compress
-    # Encode the body to UTF-8 bytes ONCE so the signed content and the bytes
-    # sent on the wire are byte-identical. Windows PowerShell 5.1 otherwise
-    # transmits a string body as Latin1, corrupting non-ASCII characters and
-    # breaking server-side HMAC verification.
+    # Encode the body to UTF-8 bytes once. Windows PowerShell 5.1 otherwise transmits
+    # a string body as Latin1 and corrupts non-ASCII characters.
     $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($json)
 
-    # HMAC-SHA256 request signing (softfail-safe -- skipped if secret is absent or computation fails).
-    # x-dat-version is set unconditionally so the API version gate always sees it, even when HMAC is skipped.
+    # Public API mode has no client-shared secret. The version header drives the API version gate.
     $headers = @{ 'x-dat-version' = [string]$global:ScriptRelease }
-    try {
-        $hmacSecret = $null
-        if ($config -and $config.PSObject.Properties['hmacSecret']) {
-            $hmacSecret = $config.hmacSecret
-        }
-        if (-not [string]::IsNullOrEmpty($hmacSecret)) {
-            $timestamp = (Get-Date).ToUniversalTime().ToString('o')
-            $keyBytes  = [System.Text.Encoding]::UTF8.GetBytes($hmacSecret)
-            $hmac      = [System.Security.Cryptography.HMACSHA256]::new($keyBytes)
-            $sigBytes  = $hmac.ComputeHash($bodyBytes)
-            $signature = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-            $hmac.Dispose()
-            $headers['x-dat-signature'] = $signature
-            $headers['x-dat-timestamp'] = $timestamp
-        }
-    } catch {
-        Write-DATLogEntry -Value "[Feedback] HMAC signing skipped: $($_.Exception.Message)" -Severity 2
-    }
 
     try {
         $proxyParams = Get-DATWebRequestProxy
@@ -30765,8 +30693,8 @@ function Send-DATTestimonial {
     .SYNOPSIS
         Submits a user testimonial to the DAT API.
     .DESCRIPTION
-        The body is signed with the HMAC secret from the API config (x-dat-signature), which the
-        testimonial endpoint requires. The install ID is sent as for feedback; the API stores it
+        The testimonial endpoint is a public, validated API. The install ID is sent as for feedback;
+        the API stores it
         inside the encrypted payload, so the link between a name and the install's telemetry ID
         is only readable with the testimonial key. The submitted text is never written to the log.
     .PARAMETER PublicUse
@@ -30806,20 +30734,10 @@ function Send-DATTestimonial {
         appVersion  = [string]$global:ScriptRelease
     }
     $json = $body | ConvertTo-Json -Depth 3 -Compress
-    # Signed and sent as the same UTF-8 bytes (see Send-DATTelemetry)
+    # Sent as the same UTF-8 bytes used to serialize the payload (see Send-DATTelemetry).
     $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($json)
 
     $headers = @{ 'x-dat-version' = [string]$global:ScriptRelease }
-    $secret = if ($config.PSObject.Properties['hmacSecret']) { [string]$config.hmacSecret } else { '' }
-    if ([string]::IsNullOrEmpty($secret)) {
-        # The endpoint rejects unsigned submissions, so fail here with a clear message instead of a 401
-        Write-DATLogEntry -Value "[Testimonial] Cannot submit -- the API config has no signing secret" -Severity 2
-        throw 'Testimonials cannot be received at the moment. Please try again later.'
-    }
-    $hmac = [System.Security.Cryptography.HMACSHA256]::new([System.Text.Encoding]::UTF8.GetBytes($secret))
-    try { $sigBytes = $hmac.ComputeHash($bodyBytes) } finally { $hmac.Dispose() }
-    $headers['x-dat-signature'] = -join ($sigBytes | ForEach-Object { $_.ToString('x2') })
-    $headers['x-dat-timestamp'] = $body.submittedAt
 
     try {
         $proxyParams = Get-DATWebRequestProxy
