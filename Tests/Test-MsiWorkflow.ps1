@@ -23,6 +23,11 @@ Assert-Contains $trigger.Groups['body'].Value '  pull_request:' 'pull request tr
 Assert-Contains $workflow "REF_TYPE: `${{ github.event_name == 'pull_request' && 'branch' || github.ref_type }}" `
     'PR merge ref is treated as a branch'
 Assert-Contains $workflow 'persist-credentials: false' 'checkout does not persist credentials'
+Assert-Contains $workflow 'runs-on: windows-2022' 'MSI build uses the supported Windows Server 2022 image'
+Assert-Contains $workflow 'https://www.masterpackager.com/api/latest-version/mpdev' 'installer metadata uses the official endpoint'
+Assert-Contains $workflow 'cdn.masterpackager.com' 'installer download is restricted to the official CDN'
+Assert-Contains $workflow 'Get-FileHash -LiteralPath $installerPath -Algorithm SHA256' 'installer download is SHA-256 verified'
+Assert-Contains $workflow 'System32\msiexec.exe' 'verified MSI is installed with Windows Installer'
 
 $smokeStep = @'
       - name: Smoke test MSI install and uninstall

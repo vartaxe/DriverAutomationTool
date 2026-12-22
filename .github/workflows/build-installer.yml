@@ -32,8 +32,29 @@ jobs:
       - name: Install Master Packager Dev
         shell: powershell
         run: |
-          winget install --exact --id MasterPackager.MasterPackagerDev --accept-package-agreements --accept-source-agreements
-          if ($LASTEXITCODE -ne 0) { throw "mpdev installation failed with exit code $LASTEXITCODE" }
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $releases = @(Invoke-RestMethod -Uri 'https://www.masterpackager.com/api/latest-version/mpdev' -TimeoutSec 30 -ErrorAction Stop)
+          $release = $releases | Where-Object {
+            $_.Product -eq 'Master Packager Dev' -and $_.Installer -match '^mpdev_self_contained_x64_[0-9]+\.[0-9]+\.[0-9]+\.msi$'
+          } | Select-Object -First 1
+          if (-not $release -or $release.Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+              $release.Installer -ne "mpdev_self_contained_x64_$($release.Version).msi" -or
+              $release.SHA256 -notmatch '^[A-Fa-f0-9]{64}$') {
+            throw 'Master Packager Dev release metadata was missing or invalid.'
+          }
+          $downloadUri = [Uri]$release.URL
+          if ($downloadUri.Scheme -ne 'https' -or $downloadUri.Host -ne 'cdn.masterpackager.com' -or
+              $downloadUri.AbsolutePath -notmatch '^/installer/dev/[0-9]+\.[0-9]+\.[0-9]+/mpdev_self_contained_x64_[0-9]+\.[0-9]+\.[0-9]+\.msi$' -or
+              [IO.Path]::GetFileName($downloadUri.AbsolutePath) -ne $release.Installer) {
+            throw 'Master Packager Dev installer URL was not on the approved HTTPS CDN path.'
+          }
+          $installerPath = Join-Path $env:RUNNER_TEMP $release.Installer
+          Invoke-WebRequest -Uri $downloadUri.AbsoluteUri -OutFile $installerPath -TimeoutSec 120 -UseBasicParsing -ErrorAction Stop
+          $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash
+          if ($actualHash -ne $release.SHA256) { throw 'Master Packager Dev installer SHA-256 verification failed.' }
+          $install = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+            -ArgumentList @('/i', "`"$installerPath`"", '/qn', '/norestart') -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) { throw "mpdev installation failed with exit code $($install.ExitCode)" }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           $mpdev = Get-Command mpdev -ErrorAction SilentlyContinue
           if (-not $mpdev) {
