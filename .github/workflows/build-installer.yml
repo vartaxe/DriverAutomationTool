@@ -33,7 +33,7 @@ jobs:
         shell: powershell
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          $releases = @(Invoke-RestMethod -Uri 'https://www.masterpackager.com/api/latest-version/mpdev' -TimeoutSec 30 -ErrorAction Stop)
+          $releases = Invoke-RestMethod -Uri 'https://www.masterpackager.com/api/latest-version/mpdev' -TimeoutSec 30 -ErrorAction Stop
           $release = $releases | Where-Object {
             $_.Product -eq 'Master Packager Dev' -and $_.Installer -match '^mpdev_self_contained_x64_[0-9]+\.[0-9]+\.[0-9]+\.msi$'
           } | Select-Object -First 1
