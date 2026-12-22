@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 	Invoke Lenovo BIOS Update process.
 
@@ -8,7 +8,9 @@
 	IMPORTANT: This script requires the WinPE-HTA optional component added to the boot image when used during WinPE phase.
 
 .PARAMETER Path
-	Specify the path containing the WinUPTP or Flash.cmd
+	Specify the path containing WinUPTP, WinPEUPTP or Flash.cmd.
+	WinPE prefers WinPEUPTP.exe. Full Windows also supports 32-bit fallback utilities;
+	64-bit WinPE requires WinPEUPTP.exe, WinUPTP64.exe or Flash64.cmd.
 
 .PARAMETER Password
 	Specify the BIOS password if necessary.
@@ -24,7 +26,7 @@
     Author:      Maurice Daly / Nickolaj Andersen
     Contact:     @modaly_it / @NickolajA
     Created:     2017-06-09
-    Updated:     2019-05-14
+    Updated:     2026-12-22
 
     Version history:
     1.0.0 - (2017-06-09) Script created
@@ -37,10 +39,11 @@
 	1.0.7 - (2019-05-01) Extended the search for OLEDLG.dll to include X: for when running from WinPE
 	1.0.8 - (2019-05-01) Fixed a bug where the script would show an error and fail if the WinUPTP log file could not be found
 	1.0.9 - (2019-05-14) Handle $Password to check if empty string or null instead of just null value
+	1.1.0 - (2026-12-22) Prefer WinPEUPTP in WinPE and allow 32-bit utility fallback in full Windows, preserving DAT firmware safeguards
 #>
 [CmdletBinding()]
 param (
-	[parameter(Mandatory = $true, HelpMessage = "Specify the path containing the Flash64W.exe and BIOS executable.")]
+	[parameter(Mandatory = $true, HelpMessage = "Specify the path containing the Lenovo BIOS update utilities and payload.")]
 	[ValidateNotNullOrEmpty()]
 	[string]$Path,
 	[parameter(Mandatory = $false, HelpMessage = "Specify the BIOS password if necessary.")]
@@ -182,42 +185,42 @@ Process {
 		}
 	}
 
-	# WinUPTP bios upgrade utility file name
-	# NOTE: -First 1 is required, a recursive search can return multiple matches which would
-	# otherwise produce an array and corrupt the -FilePath argument passed to Start-Process.
-	if (([Environment]::Is64BitOperatingSystem) -eq $true) {
-		$WinUPTPUtility = Get-ChildItem -Path $Path -Filter "*.exe" -Recurse | Where-Object { $_.Name -like "WinUPTP64.exe"	} | Select-Object -First 1 -ExpandProperty FullName
-	}
-	else {
-		$WinUPTPUtility = Get-ChildItem -Path $Path -Filter "*.exe" -Recurse | Where-Object { $_.Name -like "WinUPTP.exe" } | Select-Object -First 1 -ExpandProperty FullName
+	$InWinPE = ($null -ne $TSEnvironment) -and ($TSEnvironment.Value("_SMSTSinWinPE") -eq $true)
+	$UtilityNames = @()
+	if ($InWinPE) {
+		$UtilityNames += "WinPEUPTP.exe"
 	}
 
-	# Flash CMD upgrade utility file name
+	# Full Windows supports 32-bit fallback; 64-bit WinPE has no WOW64 subsystem.
 	if (([Environment]::Is64BitOperatingSystem) -eq $true) {
-		$FlashCMDUtility = Get-ChildItem -Path $Path -Filter "*.cmd" -Recurse | Where-Object { $_.Name -like "Flash64.cmd" } | Select-Object -First 1 -ExpandProperty FullName
+		$UtilityNames += "WinUPTP64.exe"
+		if (-not $InWinPE) { $UtilityNames += "WinUPTP.exe" }
+		$UtilityNames += "Flash64.cmd"
+		if (-not $InWinPE) { $UtilityNames += "Flash.cmd" }
 	}
 	else {
-		$FlashCMDUtility = Get-ChildItem -Path $Path -Filter "*.cmd" -Recurse | Where-Object { $_.Name -like "Flash.cmd" } | Select-Object -First 1 -ExpandProperty FullName
+		$UtilityNames += @("WinUPTP.exe", "Flash.cmd")
 	}
 
-	# Select a single update method. These were previously two independent if-statements, which meant
-	# that a package shipping both utilities would silently fall through to Flash.cmd while having
-	# already logged that WinUPTP would be used.
-	if (-not([string]::IsNullOrEmpty($WinUPTPUtility))) {
-		# Set required switches for silent upgrade of the bios and logging
-		Write-CMLogEntry -Value "Using WinUPTP BIOS update method" -Severity 1
-		$FlashSwitches = " /S"
-		$FlashUtility = $WinUPTPUtility
-	}
-	elseif (-not([string]::IsNullOrEmpty($FlashCMDUtility))) {
-		# Set required switches for silent upgrade of the bios and logging
-		Write-CMLogEntry -Value "Using FlashCMDUtility BIOS update method" -Severity 1
-		$FlashSwitches = " /quiet /sccm /ign"
-		$FlashUtility = $FlashCMDUtility
+	$FlashUtility = $null
+	foreach ($UtilityName in $UtilityNames) {
+		try {
+			$Candidate = Get-ChildItem -LiteralPath $Path -Filter $UtilityName -File -Recurse -ErrorAction Stop | Select-Object -First 1
+		}
+		catch [System.Exception] {
+			Write-CMLogEntry -Value "Unable to search for Lenovo BIOS update utilities in $($Path). Error message: $($_.Exception.Message)" -Severity 3
+			exit 1
+		}
+		if ($null -ne $Candidate) {
+			$FlashUtility = $Candidate.FullName
+			$FlashSwitches = if ($UtilityName -like "*.cmd") { " /quiet /sccm /ign" } else { " /S" }
+			Write-CMLogEntry -Value "Selected flash utility: $($FlashUtility)" -Severity 1
+			break
+		}
 	}
 
 	if (-not($FlashUtility)) {
-		Write-CMLogEntry -Value "Supported upgrade utility was not found." -Severity 3; exit 1
+		Write-CMLogEntry -Value "Supported upgrade utility was not found. Expected $($UtilityNames -join ', ') in $($Path)." -Severity 3; exit 1
 	}
 
 	if (-not([System.String]::IsNullOrEmpty($Password))) {

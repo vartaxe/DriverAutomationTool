@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $driverScript = Join-Path $repoRoot 'Driver Automation Tool\Scripts\Invoke-CMApplyDriverPackage.ps1'
@@ -49,6 +49,8 @@ Assert-Parity ($bios -match 'DATPinnedCertificateValidation') 'BIOS script retai
 Assert-Parity ($bios -match 'Reset-PinnedCertificateValidationCallback') 'BIOS script restores its certificate callback'
 Assert-Parity ($contract -match 'ffd45de80ae58ece1dd83e9c10fa2406fa320e70') 'driver maintenance baseline is pinned'
 Assert-Parity ($contract -match '3859244657c7a05b62203cb174576f2c3720d060') 'BIOS maintenance baseline is pinned'
+Assert-Parity ($contract -match 'a08d514e450ee83d166ff102716f912f929c74f1') 'selectively reviewed BIOS selector and Lenovo source revision is pinned'
+Assert-Parity ($bios -match 'License:\s+PolyForm Shield License 1\.0\.0') 'BIOS selector retains its explicit per-file license notice'
 Assert-Parity ($contract -match 'canonical maintained home') 'consolidated ownership is documented'
 Assert-Parity ($driver -match '"\*Getac\*"\s*\{\s*\$ComputerDetails\.Manufacturer = "Getac"') 'Getac manufacturer normalization is retained'
 Assert-Parity ($contract -match 'Getac manufacturer\s+normalization') 'Getac manual-package parity boundary is documented'
