@@ -166,7 +166,8 @@ jobs:
           cd release
           sha256sum *.msi > SHA256SUMS.txt
           flags=()
-          [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+          TAG_VERSION="${TAG%%+*}"
+          [[ "$TAG_VERSION" == *-* ]] && flags+=(--prerelease)
           if [[ "$SIGNED" == 'true' ]]; then status='Signed.'; else status='**Unsigned**: Windows SmartScreen will warn.'; fi
           gh release create "$TAG" *.msi SHA256SUMS.txt "${flags[@]}" --verify-tag --title "$TAG" \
             --notes "Per-machine x64 MSI built by the build-installer workflow. $status Silent install: msiexec /i <file>.msi /qn /norestart. Verify the download against SHA256SUMS.txt. Licensed under PolyForm Shield 1.0.0."

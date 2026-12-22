@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $resolverPath = Join-Path $repoRoot 'installer\Resolve-MsiVersion.ps1'
@@ -40,10 +40,13 @@ function Assert-Throws {
 }
 
 $currentVersion = & $resolverPath -ManifestPath $moduleManifestPath -RefType 'branch' -RefName 'main'
+$moduleManifest = Import-PowerShellDataFile -LiteralPath $moduleManifestPath
+$sourceVersion = [version]$moduleManifest.ModuleVersion
+$expectedCurrentVersion = '{0}.{1}.{2}' -f $sourceVersion.Major, $sourceVersion.Minor, $sourceVersion.Build
 $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json
 $workflow = Get-Content -LiteralPath $workflowPath -Raw
-Assert-Equal -Actual $currentVersion -Expected '10.5.9' `
-    -Description 'manual dispatch resolves the checked-out module version'
+Assert-Equal -Actual $currentVersion -Expected $expectedCurrentVersion `
+    -Description 'manual dispatch resolves the version derived from the module manifest'
 Assert-Equal -Actual $package.version -Expected $currentVersion `
     -Description 'standalone package.json version matches the current module version'
 if (-not $workflow.Contains('installer\Resolve-MsiVersion.ps1') -or
@@ -51,23 +54,59 @@ if (-not $workflow.Contains('installer\Resolve-MsiVersion.ps1') -or
     throw 'Build installer workflow does not pass the resolved DAT version to mpdev.'
 }
 Write-Host 'PASS: build workflow derives and passes the resolved DAT version'
-Assert-Equal -Actual (& $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName 'v10.5.9-rc1') `
-    -Expected '10.5.9' -Description 'matching prerelease tag resolves to the MSI numeric core version'
-Assert-Equal -Actual (& $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName 'v10.5.9+build.1') `
-    -Expected '10.5.9' -Description 'matching build-metadata tag resolves to the MSI numeric core version'
+Assert-Equal -Actual (& $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName "v$currentVersion-rc1") `
+    -Expected $currentVersion -Description 'matching prerelease tag resolves to the MSI numeric core version'
+Assert-Equal -Actual (& $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName "v$currentVersion+build.1") `
+    -Expected $currentVersion -Description 'matching build-metadata tag resolves to the MSI numeric core version'
 
 Assert-Throws -Action {
-    & $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName 'v10.5.0'
-} -ExpectedMessage 'does not match' -Description 'stable tag cannot override a different checked-out source version'
-Assert-Throws -Action {
-    & $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName 'v10.5.8-rc1'
-} -ExpectedMessage 'does not match' -Description 'prerelease tag cannot override a different checked-out source version'
-Assert-Throws -Action {
-    & $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName 'v10.5.9extra'
+    & $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName "v${currentVersion}extra"
 } -ExpectedMessage 'Invalid release tag' -Description 'malformed tag is rejected'
 Assert-Throws -Action {
-    & $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName 'v10.5.9-01'
+    & $resolverPath -ManifestPath $moduleManifestPath -RefType 'tag' -RefName "v$currentVersion-01"
 } -ExpectedMessage 'Invalid release tag' -Description 'invalid numeric prerelease identifier is rejected'
+
+$bash = Get-Command bash -ErrorAction Stop
+if (-not $workflow.Contains('TAG_VERSION="${TAG%%+*}"') -or
+    -not $workflow.Contains('[[ "$TAG_VERSION" == *-* ]] && flags+=(--prerelease)')) {
+    throw 'Release workflow does not classify prereleases before build metadata.'
+}
+$classificationScriptPath = Join-Path ([System.IO.Path]::GetTempPath()) "DATMsiTagClassify_$([guid]::NewGuid().ToString('N')).sh"
+$classificationScript = @'
+TAG="$DAT_MSI_TEST_TAG"
+flags=()
+TAG_VERSION="${TAG%%+*}"
+[[ "$TAG_VERSION" == *-* ]] && flags+=(--prerelease)
+[[ "${#flags[@]}" -eq 1 ]]
+'@
+$classificationScript = $classificationScript.Replace("`r`n", "`n")
+[System.IO.File]::WriteAllText(
+    $classificationScriptPath,
+    $classificationScript,
+    [System.Text.UTF8Encoding]::new($false)
+)
+$previousTestTag = $env:DAT_MSI_TEST_TAG
+try {
+    foreach ($case in @(
+        @{ Tag = 'v10.5.9'; Expected = $false },
+        @{ Tag = 'v10.5.9-rc.1'; Expected = $true },
+        @{ Tag = 'v10.5.9+build-1'; Expected = $false },
+        @{ Tag = 'v10.5.9-rc.1+build-1'; Expected = $true }
+    )) {
+        $env:DAT_MSI_TEST_TAG = $case.Tag
+        & $bash.Source $classificationScriptPath
+        $isPrerelease = $LASTEXITCODE -eq 0
+        Assert-Equal -Actual $isPrerelease -Expected $case.Expected `
+            -Description "release tag '$($case.Tag)' prerelease classification"
+    }
+} finally {
+    Remove-Item -LiteralPath $classificationScriptPath -Force -ErrorAction SilentlyContinue
+    if ($null -eq $previousTestTag) {
+        Remove-Item Env:\DAT_MSI_TEST_TAG -ErrorAction SilentlyContinue
+    } else {
+        $env:DAT_MSI_TEST_TAG = $previousTestTag
+    }
+}
 
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "DATMsiVersion_$([guid]::NewGuid().ToString('N'))"
 New-Item -Path $tempRoot -ItemType Directory -Force | Out-Null
@@ -86,6 +125,11 @@ try {
     Set-ModuleVersionFixture -Path $fixtureManifestPath -Version '1.0.0.0'
     Assert-Equal -Actual (& $resolverPath -ManifestPath $fixtureManifestPath -RefType 'branch') `
         -Expected '1.0.0' -Description 'minimum supported MSI major version is accepted'
+    Assert-Equal -Actual (& $resolverPath -ManifestPath $fixtureManifestPath -RefType 'tag' -RefName 'v1.0.0-rc1') `
+        -Expected '1.0.0' -Description 'fixture prerelease maps to the MSI numeric core version'
+    Assert-Throws -Action {
+        & $resolverPath -ManifestPath $fixtureManifestPath -RefType 'tag' -RefName 'v1.0.1'
+    } -ExpectedMessage 'does not match' -Description 'fixture tag cannot override a different source version'
 
     Set-ModuleVersionFixture -Path $fixtureManifestPath -Version '255.255.65535.0'
     Assert-Equal -Actual (& $resolverPath -ManifestPath $fixtureManifestPath -RefType 'branch') `
