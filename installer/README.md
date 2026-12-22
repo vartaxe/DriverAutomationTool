@@ -13,3 +13,11 @@ not Windows Installer servicing. Before relying on a release, test real MSI
 installation, upgrade, and uninstall behavior on a disposable Windows system.
 Include upgrades between prereleases with the same numeric version and from a
 prerelease to the corresponding stable version.
+
+Installer-related pull requests build an unsigned MSI on GitHub-hosted Windows
+runners. They do not invoke VirusTotal or SignPath or publish a release. The
+uploaded unsigned artifact is untrusted PR output and is not a release.
+The guards in a pull request's workflow cannot defend against someone who can
+modify that workflow and is trusted to run same-repository workflows with
+secrets. Protect workflow changes and restrict that access; fork pull requests
+receive GitHub's reduced token permissions and no repository secrets by default.

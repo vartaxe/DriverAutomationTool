@@ -4,6 +4,13 @@ on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - 'Driver Automation Tool/**'
+      - 'installer/**'
+      - 'Tests/Test-MsiVersion.ps1'
+      - 'Tests/Test-MsiWorkflow.ps1'
+      - '.github/workflows/build-installer.yml'
   workflow_dispatch:
 
 permissions:
@@ -58,7 +65,7 @@ jobs:
         shell: powershell
         env:
           REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          REF_TYPE: ${{ github.event_name == 'pull_request' && 'branch' || github.ref_type }}
         run: |
           $buildArgs = @('build', 'installer/package.json', '--working-dir', $env:GITHUB_WORKSPACE)
           $manifestPath = Join-Path $env:GITHUB_WORKSPACE 'Driver Automation Tool\Modules\DriverAutomationToolCore\DriverAutomationToolCore.psd1'
@@ -84,6 +91,7 @@ jobs:
           }
 
       - name: Scan MSI with VirusTotal
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
         shell: pwsh
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
@@ -120,7 +128,7 @@ jobs:
           if-no-files-found: error
 
       - name: Sign MSI with SignPath
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
         # signpath/github-action-submit-signing-request v2
         uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627
         with:
@@ -133,7 +141,7 @@ jobs:
           output-artifact-directory: signed
 
       - name: Upload signed MSI
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.SIGNPATH_ORGANIZATION_ID != '' }}
         # actions/upload-artifact v7.0.2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -144,7 +152,7 @@ jobs:
   release:
     name: Publish GitHub release
     needs: msi
-    if: ${{ github.ref_type == 'tag' }}
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
