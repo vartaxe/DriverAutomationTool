@@ -50,19 +50,42 @@ function Invoke-MsiDefenderScan {
         throw "MSI to scan was not found: $Path"
     }
     $originalHash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash
+    $repairAttempted = $false
     try {
         Update-MpSignature -ErrorAction Stop
     } catch {
-        throw "Microsoft Defender signature update failed: $($_.Exception.Message)"
+        $updateError = $_
+        $errorDetails = "ID=$($updateError.FullyQualifiedErrorId); HRESULT=0x$('{0:X8}' -f $updateError.Exception.HResult)"
+        $isProviderFailure = $updateError.FullyQualifiedErrorId -match '(?i)^HRESULT 0x(800706be|80041013),Update-MpSignature(?:,|$)'
+        $isObservedRpcFailure = $updateError.Exception.Message.Trim() -eq 'The remote procedure call failed.'
+        if (-not ($isProviderFailure -or $isObservedRpcFailure)) {
+            throw "Microsoft Defender signature update failed; schema repair was not attempted: $($updateError.Exception.Message) ($errorDetails)"
+        }
+        Write-Warning "Defender signature update failed; attempting one schema repair: $($updateError.Exception.Message) ($errorDetails)"
+        $repairAttempted = $true
+        try {
+            Invoke-DefenderWmiSchemaRepair
+        } catch {
+            throw "Defender schema repair after signature update failure failed: $($_.Exception.Message) (original update: $errorDetails)"
+        }
+        try {
+            Update-MpSignature -ErrorAction Stop
+        } catch {
+            throw "Microsoft Defender signature update failed after schema repair: $($_.Exception.Message) (ID=$($_.FullyQualifiedErrorId); original update: $errorDetails)"
+        }
     }
 
     try {
         Start-MpScan -ScanType CustomScan -ScanPath $Path -ErrorAction Stop
     } catch {
+        if ($repairAttempted) {
+            throw "Defender scan failed after an earlier schema repair; no second repair attempted: $($_.Exception.Message) (ID=$($_.FullyQualifiedErrorId))"
+        }
         if ($_.FullyQualifiedErrorId -notmatch '(?i)^HRESULT 0x80041013,Start-MpScan') {
             throw "Defender scan failed; schema repair was not attempted: $($_.Exception.Message)"
         }
         Write-Warning "Defender scan reported provider load failure; attempting one schema repair. $($_.Exception.Message)"
+        $repairAttempted = $true
         Invoke-DefenderWmiSchemaRepair
         try {
             Start-MpScan -ScanType CustomScan -ScanPath $Path -ErrorAction Stop

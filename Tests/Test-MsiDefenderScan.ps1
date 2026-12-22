@@ -8,7 +8,15 @@ $actualRepair = ${function:Invoke-DefenderWmiSchemaRepair}
 function Get-MpComputerStatus { [CmdletBinding()]param() return [pscustomobject]@{ AntivirusEnabled = $script:enabled } }
 function Update-MpSignature {
     [CmdletBinding()]param()
-    if ($script:updateFails) { throw 'signature update failed' }
+    $script:updateCalls++
+    $failure = $script:updateErrors[$script:updateCalls - 1]
+    if ($failure) {
+        $errorRecord = [System.Management.Automation.ErrorRecord]::new(
+            [System.Exception]::new($failure.Message), $failure.Id,
+            [System.Management.Automation.ErrorCategory]::NotSpecified, $null
+        )
+        throw $errorRecord
+    }
 }
 function Test-Path { [CmdletBinding()]param($LiteralPath, $PathType) return $script:fileExists }
 function Get-FileHash {
@@ -46,12 +54,13 @@ function Reset-Mocks {
     $script:enabled = $true
     $script:fileExists = $true
     $script:hashChanged = $false
-    $script:updateFails = $false
+    $script:updateErrors = @($null, $null)
     $script:scanErrors = @('', '')
     $script:repairFails = $false
     $script:threatFails = $false
     $script:detected = $false
     $script:scanCalls = 0
+    $script:updateCalls = 0
     $script:repairCalls = 0
     $script:threatCalls = 0
     $script:hashCalls = 0
@@ -73,6 +82,8 @@ function Assert-Failure {
 
 $path = 'C:\mock\package.msi'
 $providerError = 'HRESULT 0x80041013,Start-MpScan'
+$rpcError = @{ Id = 'rpc'; Message = 'The remote procedure call failed.' }
+$otherUpdateError = @{ Id = 'other'; Message = 'signature update failed' }
 Reset-Mocks
 Invoke-MsiDefenderScan -Path $path
 Assert-Equal $script:scanCalls 1 'clean scan runs once'
@@ -122,9 +133,57 @@ $script:hashChanged = $true
 Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'disappeared or changed' 'modified MSI fails closed'
 
 Reset-Mocks
-$script:updateFails = $true
+$script:updateErrors = @($otherUpdateError, $null)
 Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'signature update failed' 'signature update failure fails closed'
+Assert-Equal $script:repairCalls 0 'unrelated update error does not trigger repair'
 Assert-Equal $script:scanCalls 0 'signature update failure prevents scan'
+
+Reset-Mocks
+$script:updateErrors = @($rpcError, $null)
+Invoke-MsiDefenderScan -Path $path
+Assert-Equal $script:updateCalls 2 'observed RPC failure retries the update once'
+Assert-Equal $script:repairCalls 1 'observed RPC failure attempts one repair'
+Assert-Equal $script:scanCalls 1 'successful update retry still requires the scan'
+Assert-Equal $script:threatCalls 1 'successful update retry still requires threat history'
+
+Reset-Mocks
+$script:updateErrors = @(@{ Id = 'HRESULT 0x800706BE,Update-MpSignature'; Message = 'RPC error' }, $null)
+Invoke-MsiDefenderScan -Path $path
+Assert-Equal $script:repairCalls 1 'specific RPC HRESULT triggers one repair'
+
+Reset-Mocks
+$script:updateErrors = @(@{ Id = 'HRESULT 0x80041013,Update-MpSignature'; Message = 'provider failed' }, $null)
+Invoke-MsiDefenderScan -Path $path
+Assert-Equal $script:updateCalls 2 'specific WMI update failure is retried once'
+Assert-Equal $script:repairCalls 1 'specific WMI update failure triggers one repair'
+
+Reset-Mocks
+$script:updateErrors = @(@{ Id = 'other'; Message = 'The remote procedure call failed. Extra detail.' }, $null)
+Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'repair was not attempted' 'other messages do not trigger repair'
+Assert-Equal $script:repairCalls 0 'unrecognized update message does not trigger repair'
+
+Reset-Mocks
+$script:updateErrors = @($rpcError, $rpcError)
+Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'signature update failed after schema repair' 'update retry failure fails closed'
+Assert-Equal $script:updateCalls 2 'failed update is attempted no more than twice'
+Assert-Equal $script:repairCalls 1 'failed update retry does not repeat repair'
+Assert-Equal $script:scanCalls 0 'failed update retry prevents scan'
+Assert-Equal $script:threatCalls 0 'failed update retry prevents threat query'
+
+Reset-Mocks
+$script:updateErrors = @($rpcError, $null)
+$script:repairFails = $true
+Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'schema repair after signature update failure failed' 'update repair failure fails closed'
+Assert-Equal $script:updateCalls 1 'failed repair prevents update retry'
+Assert-Equal $script:scanCalls 0 'failed update repair prevents scan'
+
+Reset-Mocks
+$script:updateErrors = @($rpcError, $null)
+$script:scanErrors = @($providerError, '')
+Assert-Failure { Invoke-MsiDefenderScan -Path $path } 'no second repair attempted' 'scan failure after update repair fails closed'
+Assert-Equal $script:repairCalls 1 'update and scan share one repair budget'
+Assert-Equal $script:scanCalls 1 'scan is not retried after update repair'
+Assert-Equal $script:threatCalls 0 'failed scan after update repair prevents threat query'
 
 Reset-Mocks
 $script:enabled = $false

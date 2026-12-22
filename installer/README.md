@@ -23,6 +23,9 @@ secrets. Protect workflow changes and restrict that access; fork pull requests
 receive GitHub's reduced token permissions and no repository secrets by default.
 
 The Defender gate fails if signature update, scan, or threat-history retrieval
-fails. For a `0x80041013` scan failure only, a GitHub-hosted runner attempts
-one signed Defender WMI schema registration and retries the original scan.
-Registration success alone is never treated as a successful scan.
+fails. For the observed signature-update RPC failure, or a specific WMI
+provider failure, a GitHub-hosted runner attempts at most one signed Defender
+WMI schema registration and retries the failed operation once. The update,
+original scan, and threat-history check must all succeed; registration success
+alone is never treated as a successful scan. Schema registration may not fix an
+RPC failure.
