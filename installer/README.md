@@ -21,3 +21,8 @@ The guards in a pull request's workflow cannot defend against someone who can
 modify that workflow and is trusted to run same-repository workflows with
 secrets. Protect workflow changes and restrict that access; fork pull requests
 receive GitHub's reduced token permissions and no repository secrets by default.
+
+The Defender gate fails if signature update, scan, or threat-history retrieval
+fails. For a `0x80041013` scan failure only, a GitHub-hosted runner attempts
+one signed Defender WMI schema registration and retries the original scan.
+Registration success alone is never treated as a successful scan.

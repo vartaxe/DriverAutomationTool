@@ -8,6 +8,7 @@ on:
     paths:
       - 'Driver Automation Tool/**'
       - 'installer/**'
+      - 'Tests/Test-MsiDefenderScan.ps1'
       - 'Tests/Test-MsiVersion.ps1'
       - 'Tests/Test-MsiWorkflow.ps1'
       - '.github/workflows/build-installer.yml'
@@ -77,18 +78,7 @@ jobs:
 
       - name: Scan MSI with Microsoft Defender
         shell: powershell
-        run: |
-          if (-not (Get-Command Start-MpScan -ErrorAction SilentlyContinue) -or -not (Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusEnabled) {
-            throw 'Microsoft Defender is not available on this runner.'
-          }
-          Update-MpSignature -ErrorAction SilentlyContinue
-          $msi = (Get-ChildItem -Path output -Filter *.msi | Select-Object -First 1).FullName
-          Start-MpScan -ScanType CustomScan -ScanPath $msi
-          $threats = Get-MpThreatDetection | Where-Object { $_.Resources -match [regex]::Escape($msi) }
-          if ($threats) {
-            $threats | Format-List
-            throw 'Microsoft Defender reported a threat in the MSI.'
-          }
+        run: .\installer\Invoke-MsiDefenderScan.ps1
 
       - name: Smoke test MSI install and uninstall
         if: ${{ github.event_name == 'pull_request' }}

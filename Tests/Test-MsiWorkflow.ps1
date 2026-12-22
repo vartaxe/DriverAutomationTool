@@ -16,7 +16,7 @@ $trigger = [regex]::Match($workflow, '(?ms)^on:\r?\n(?<body>.*?)(?=^permissions:
 if (-not $trigger.Success) {
     throw 'FAILED: workflow triggers not found'
 }
-foreach ($path in @('Driver Automation Tool/**', 'installer/**', 'Tests/Test-MsiVersion.ps1', 'Tests/Test-MsiWorkflow.ps1', '.github/workflows/build-installer.yml')) {
+foreach ($path in @('Driver Automation Tool/**', 'installer/**', 'Tests/Test-MsiDefenderScan.ps1', 'Tests/Test-MsiVersion.ps1', 'Tests/Test-MsiWorkflow.ps1', '.github/workflows/build-installer.yml')) {
     Assert-Contains $trigger.Groups['body'].Value "'$path'" "PR includes $path"
 }
 Assert-Contains $trigger.Groups['body'].Value '  pull_request:' 'pull request trigger exists'
