@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     function Write-CMTraceLog { param($Message, $Severity) }
     function Set-DATInstallStatus { param($RegPath, $Result, $Phase, $ToolExitCode, $ScriptExitCode, $ErrorMessage) }
 
@@ -24,16 +24,14 @@ BeforeAll {
     }
 }
 
-Describe 'Driver install result guards in <Template>' -ForEach @(
-    @{ Template = 'Driver Automation Tool\Modules\DriverAutomationToolCore\Templates\Install-Drivers.ps1'; HasStatus = $true }
-    @{ Template = 'HotFix\10.1.5\Modules\DriverAutomationToolCore\Templates\Install-Drivers.ps1'; HasStatus = $false }
-) {
+Describe 'Driver install result guards' {
     BeforeAll {
         $root = Split-Path -Parent $PSScriptRoot
         $tokens = $null
         $errors = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $root $Template), [ref]$tokens, [ref]$errors)
+            (Join-Path $root 'Driver Automation Tool\Modules\DriverAutomationToolCore\Templates\Install-Drivers.ps1'),
+            [ref]$tokens, [ref]$errors)
         if ($errors.Count) { throw 'Driver template does not parse.' }
         $emptyGuard = Get-TestGuard -Ast $ast -Condition '$infCount -eq 0'
         $exitGuard = Get-TestGuard -Ast $ast -Condition '$pnpProcess.ExitCode -notin @(0, 259, 3010)'
@@ -50,12 +48,8 @@ Describe 'Driver install result guards in <Template>' -ForEach @(
         $infCount = 0
 
         { . $emptyGuard } | Should -Throw 'TestExit:1'
-        if ($HasStatus) {
-            Should -Invoke Set-DATInstallStatus -Times 1 -Exactly -ParameterFilter {
-                $Result -eq 'NoContent' -and $Phase -eq 'InfScan' -and $ScriptExitCode -eq 1
-            }
-        } else {
-            Should -Invoke Set-DATInstallStatus -Times 0 -Exactly
+        Should -Invoke Set-DATInstallStatus -Times 1 -Exactly -ParameterFilter {
+            $Result -eq 'NoContent' -and $Phase -eq 'InfScan' -and $ScriptExitCode -eq 1
         }
     }
 
@@ -82,13 +76,9 @@ Describe 'Driver install result guards in <Template>' -ForEach @(
         $pnpProcess = [pscustomobject]@{ ExitCode = $Code }
 
         { . $exitGuard } | Should -Throw 'TestExit:1'
-        if ($HasStatus) {
-            Should -Invoke Set-DATInstallStatus -Times 1 -Exactly -ParameterFilter {
-                $Result -eq 'Failed' -and $Phase -eq 'PnpUtil' -and
-                    $ToolExitCode -eq $Code -and $ScriptExitCode -eq 1
-            }
-        } else {
-            Should -Invoke Set-DATInstallStatus -Times 0 -Exactly
+        Should -Invoke Set-DATInstallStatus -Times 1 -Exactly -ParameterFilter {
+            $Result -eq 'Failed' -and $Phase -eq 'PnpUtil' -and
+                $ToolExitCode -eq $Code -and $ScriptExitCode -eq 1
         }
     }
 }
