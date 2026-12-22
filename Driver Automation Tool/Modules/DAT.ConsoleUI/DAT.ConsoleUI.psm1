@@ -190,10 +190,10 @@ function Show-DATStartupScreen {
     $badge=if($isHeadless){'[HEADLESS]'}else{' '}
     $titlePlain="$title $(' ' * [Math]::Max(1,$inner-$title.Length-$badge.Length))$badge"
     $frame=$t.Border
-    Write-Host " $frame╭$('─'*$inner)╮$($t.Reset)"
+    Write-Host "  $frame╭$('─'*$inner)╮$($t.Reset)"
     if($Script:UseAnsi){
-        Write-Host " $frame│$($t.Reset)$($t.Cyan)$($t.Bold)$title$($t.Reset)$(' ' * [Math]::Max(1,$inner-$title.Length-$badge.Length))$(if($isHeadless){$t.Amber+$badge+$t.Reset}else{' '})$frame│$($t.Reset)"
-    }else{Write-Host " │$titlePlain│"}
+        Write-Host "  $frame│$($t.Reset)$($t.Cyan)$($t.Bold)$title$($t.Reset)$(' ' * [Math]::Max(1,$inner-$title.Length-$badge.Length))$(if($isHeadless){$t.Amber+$badge+$t.Reset}else{' '})$frame│$($t.Reset)"
+    }else{Write-Host "  │$titlePlain│"}
 
     $elevation=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $adminText=if($elevation){'✔ Admin'}else{'✖ Not elevated'}
@@ -232,9 +232,9 @@ function Show-DATStartupScreen {
             $plain=$plain.PadRight($cellWidth)
             $parts+= $plain
         }
-        $line=' '+($parts -join '')
-        if($Script:UseAnsi){Write-Host " $frame│$($t.Reset)$line$frame│$($t.Reset)"}
-        else{Write-Host " │$line│"}
+        $line=($parts -join '').PadRight($inner)
+        if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset)$line$frame│$($t.Reset)"}
+        else{Write-Host "  │$line│"}
     }
 
     if($selected.Count -gt 0 -and ($selected -contains 'HP')){
@@ -247,14 +247,27 @@ function Show-DATStartupScreen {
                 elseif(@($hpInfo.Excluded).Count -gt 0){$hpStatus='⚠ HPCMSL (User scope only)';$hpColor=$t.Amber}
             }else{
                 $hp=Get-Module -ListAvailable -Name HPCMSL -ErrorAction SilentlyContinue|Select-Object -First 1
-                if($hp){$hpStatus="✔ HPCMSL $($hp.Version)";$hpColor=$t.Green}
+                if($hp){
+                    $hpBase=[string]$hp.ModuleBase
+                    $allUsersRoots=@(
+                        (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),
+                        (Join-Path $env:ProgramFiles 'PowerShell\Modules'),
+                        (Join-Path $env:ProgramData 'WindowsPowerShell\Modules')
+                    )
+                    $isAllUsers=$false
+                    foreach($root in $allUsersRoots){
+                        if(-not [string]::IsNullOrEmpty($root)-and $hpBase.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)){$isAllUsers=$true;break}
+                    }
+                    if($isAllUsers){$hpStatus="✔ HPCMSL $($hp.Version)";$hpColor=$t.Green}
+                    else{$hpStatus='⚠ HPCMSL (User scope only)';$hpColor=$t.Amber}
+                }
             }
         }catch{}
-        if($Script:UseAnsi){Write-Host " $frame│$($t.Reset) HP CMSL: $($hpColor)$hpStatus$($t.Reset)$(' '*[Math]::Max(1,$inner-10-$hpStatus.Length))$frame│$($t.Reset)"}
-        else{Write-Host " │ HP CMSL: $hpStatus $(" "*[Math]::Max(1,$inner-10-$hpStatus.Length))│"}
+        if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset) HP CMSL: $($hpColor)$hpStatus$($t.Reset)$(' '*[Math]::Max(1,$inner-10-$hpStatus.Length))$frame│$($t.Reset)"}
+        else{Write-Host "  │ HP CMSL: $hpStatus $(" "*[Math]::Max(1,$inner-10-$hpStatus.Length))│"}
     }
 
-    Write-Host " $frame├$('─'*$inner)┤$($t.Reset)"
+    Write-Host "  $frame├$('─'*$inner)┤$($t.Reset)"
     $sections=@(
         @{Name='Environment & Paths';Keys=@('RegistryPath','SiteServer','TempStorage','PkgStorage','Telemetry')},
         @{Name='Target Hardware & Platform';Keys=@('SelectedOEMs','OS','Architecture','Platform','PackageType')},
@@ -263,23 +276,23 @@ function Show-DATStartupScreen {
     )
     foreach($section in $sections){
         $heading=" $($section.Name)"
-        if($Script:UseAnsi){Write-Host " $frame│$($t.Reset)$($t.Cyan)$heading$($t.Reset)$(' '*[Math]::Max(1,$inner-$heading.Length))$frame│$($t.Reset)"}
-        else{Write-Host " │$heading$(' '*[Math]::Max(1,$inner-$heading.Length))│"}
+        if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset)$($t.Cyan)$heading$($t.Reset)$(' '*[Math]::Max(1,$inner-$heading.Length))$frame│$($t.Reset)"}
+        else{Write-Host "  │$heading$(' '*[Math]::Max(1,$inner-$heading.Length))│"}
         foreach($key in $section.Keys){
             $value=if($Config.ContainsKey($key)-and $null-ne$Config[$key]){[string]$Config[$key]}else{'(not configured)'}
             $plainKey="  $key"
             $keyWidth=18
-            $valueWidth=$inner-$keyWidth-2
+            $valueWidth=$inner-$keyWidth
             $plainKey=$plainKey.PadRight($keyWidth)
             $value=Truncate-DATText -Value $value -Width $valueWidth
             $value=$value.PadRight($valueWidth)
             $line=" $plainKey $value "
             $line=$line.PadRight($inner)
-            if($Script:UseAnsi){Write-Host " $frame│$($t.Reset)$($t.Label)$($plainKey)$($t.Reset)$($t.Val)$value$($t.Reset)$frame│$($t.Reset)"}
-            else{Write-Host " │$line│"}
+            if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset)$($t.Label)$($plainKey)$($t.Reset)$($t.Val)$value$($t.Reset)$frame│$($t.Reset)"}
+            else{Write-Host "  │$line│"}
         }
     }
-    Write-Host " $frame╰$('─'*$inner)╯$($t.Reset)"
+    Write-Host "  $frame╰$('─'*$inner)╯$($t.Reset)"
     Write-Host ''
 }
 
@@ -287,29 +300,28 @@ function Show-DATBuildSummary {
     [CmdletBinding()]
     param([Parameter(Mandatory)][object[]]$Results,[Parameter(Mandatory)][TimeSpan]$TotalDuration,[switch]$PassThru,[switch]$AsJson)
     $t=$Script:DATTheme;$inner=78
-    $success=@($Results|Where-Object{$_ -and $_.Status -match 'Success|Built|Complete|Skipped|Up-to-date'}|ForEach-Object{$_})
     $built=@($Results|Where-Object{$_.Status -match 'Success|Built|Complete'}).Count
     $skipped=@($Results|Where-Object{$_.Status -match 'Skipped|Up-to-date'}).Count
     $failed=@($Results|Where-Object{$_.Status -match 'Failed|Error|Aborted'}).Count
     $summary=[PSCustomObject]@{TotalModels=$Results.Count;Built=$built;Skipped=$skipped;Failed=$failed;DurationSec=[Math]::Round($TotalDuration.TotalSeconds,1);Results=@($Results)}
     if($AsJson){Write-Output ($summary|ConvertTo-Json -Depth 5 -Compress);return}
-    if($PassThru){Write-Output $summary}
-    Write-Host " $($t.Border)╭$('─'*$inner)╮$($t.Reset)"
+    if($PassThru){Write-Output $summary;return}
+    Write-Host "  $($t.Border)╭$('─'*$inner)╮$($t.Reset)"
     foreach($result in $Results){
         $model=Truncate-DATText -Value $result.Model -Width 36
         $type=Truncate-DATText -Value $result.Type -Width 12
         $status=[string]$result.Status
         $plain=" $($model.PadRight(36)) $($type.PadRight(12)) $status"
         $plain=$plain.PadRight($inner)
-        if($Script:UseAnsi){Write-Host " $($t.Border)│$($t.Reset)$($t.Val)$plain$($t.Reset)$($t.Border)│$($t.Reset)"}
-        else{Write-Host " │$plain│"}
+        if($Script:UseAnsi){Write-Host "  $($t.Border)│$($t.Reset)$($t.Val)$plain$($t.Reset)$($t.Border)│$($t.Reset)"}
+        else{Write-Host "  │$plain│"}
     }
     $tally=" ✔ $built Built  ○ $skipped Up-to-date  ✖ $failed Failed"
     $tally=Truncate-DATText -Value $tally -Width $inner
     $tally=$tally.PadRight($inner)
-    Write-Host " $($t.Border)├$('─'*$inner)┤$($t.Reset)"
-    Write-Host " $($t.Border)│$($t.Reset)$tally$($t.Border)│$($t.Reset)"
-    Write-Host " $($t.Border)╰$('─'*$inner)╯$($t.Reset)"
+    Write-Host "  $($t.Border)├$('─'*$inner)┤$($t.Reset)"
+    Write-Host "  $($t.Border)│$($t.Reset)$tally$($t.Border)│$($t.Reset)"
+    Write-Host "  $($t.Border)╰$('─'*$inner)╯$($t.Reset)"
 }
 
 Export-ModuleMember -Function @(

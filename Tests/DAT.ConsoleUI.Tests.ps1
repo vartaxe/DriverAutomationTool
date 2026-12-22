@@ -43,7 +43,7 @@ Describe 'DAT.ConsoleUI rendering' {
         ) -TotalDuration ([TimeSpan]::FromSeconds(12)))
         foreach($line in @($startup+$summary)){
             $plain=Remove-AnsiCodes ([string]$line)
-            if(-not [string]::IsNullOrEmpty($plain)){ $plain.Length | Should -BeLessOrEqual 82 }
+            if(-not [string]::IsNullOrEmpty($plain)){ $plain.Length | Should -Be 82 }
         }
     }
     It 'clamps progress and writes CMTrace entries' {

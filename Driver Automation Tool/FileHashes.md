@@ -34,7 +34,7 @@ and publish a SHA256 checksum for the ZIP itself.
 |------|------|-----------|--------|
 | DriverAutomationToolCore.psd1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psd1` | 9.6 | `3AA6C878ACA3EBE6327FDFF84A0ED600D4D6F75BB4B0045ED3A0D093C70D7C05` |
 | DriverAutomationToolCore.psm1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psm1` | 2002.8 | `9B0F74ABAF6FE018D3C0EA65F4FCDD3BBE6500D224735F0ECDAB3391530886C4` |
-| DAT.ConsoleUI.psm1 | `Modules/DAT.ConsoleUI/DAT.ConsoleUI.psm1` | 15.9 | `789D30027AE66B2FA50D36A157BC12B1C85FF1E8029756ECF1D3809DF6C505D5` |
+| DAT.ConsoleUI.psm1 | `Modules/DAT.ConsoleUI/DAT.ConsoleUI.psm1` | 16.5 | `BA03E5EC3C2F47C7AA4F94152BDB592B5B26D6ADD5CC41D107F962BC59AA3F66` |
 | Deploy-BIOSPassword-Detection.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Detection.ps1` | 1.8 | `84E55B09DA36DC923479C4284B17161D169B11621F91E79F48985DCAD36697C0` |
 | Deploy-BIOSPassword-Remediation.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Remediation.ps1` | 3.3 | `B52B0003365129380D71751DEA81329F1844EB307A5C55BAC8D621BCF0BFD838` |
 | Import-CMOfflinePackages.ps1 | `Modules/DriverAutomationToolCore/Templates/Import-CMOfflinePackages.ps1` | 10.1 | `0CEAEA94C1FDEA9899E1ECB59E32CC46363474DF3CB235CE2834578A8057B9DA` |
