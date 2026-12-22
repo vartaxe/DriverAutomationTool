@@ -6,7 +6,7 @@
   "outputDirectory": "output",
   "packageName": "Driver Automation Tool",
   "publisher": "Vartaxe",
-  "version": "10.5.0",
+  "version": "10.5.9",
   "platform": "x64",
   "installDir": "%ProgramFiles%\\Driver Automation Tool",
   "icon": "Driver Automation Tool\\Branding\\DATLogo.ico",
