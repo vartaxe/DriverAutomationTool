@@ -281,6 +281,7 @@
 						 - Preserved scoped AdminService certificate pinning and Zip Slip-safe archive extraction.
 	4.4.1 - (2026-10-16) - Applied hierarchy scoping consistently to XML package entries and fallback driver packages.
 	4.4.2 - (2026-11-01) - Reset detection state for each package so missing SystemSKU metadata cannot reuse a previous package's match.
+	4.4.3 - (2026-12-22) - Integrated upstream Surface SystemSKU matching for colon-delimited and plus-sign identifiers while retaining the fork's certificate pinning and site-scoped package handling.
 #>
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSAvoidUsingPlainTextForPassword", "", Justification = "Configuration Manager exposes task-sequence variables as strings; the value is converted immediately for Windows authentication and cleared after external token acquisition.")]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSAvoidUsingConvertToSecureStringWithPlainText", "", Justification = "Configuration Manager exposes task-sequence variables as strings; conversion to PSCredential is required for Invoke-RestMethod on Windows PowerShell 5.1.")]
@@ -2200,7 +2201,11 @@ public static class AdminServiceCertificateValidation
 				OSVersion = $null
 				Architecture = $null
 			}
-
+			# Microsoft SystemSKU lists can contain a colon (for example Surface_Laptop_4_1950:1951).
+			# Keep the full list, stopping only at a later labelled description field.
+			if (($DriverPackageItem.Manufacturer -eq "Microsoft") -and ($DriverPackageItem.Description -match ":")) {
+				$DriverPackageDetails.SystemSKU = ($DriverPackageItem.Description.Split(":", 2)[1] -replace "(?s)\s*\([^():]*:.*$", "").Replace("(", "").Replace(")", "")
+			}
 			# Add driver package model details depending on manufacturer to custom driver package details object
 			# - HP computer models require the manufacturer name to be a part of the model name, other manufacturers do not
 			try {
@@ -2605,6 +2610,17 @@ public static class AdminServiceCertificateValidation
 				return $SystemSKUDetectionResult
 			}
 		}
+		$surfaceSystemSKU = [string]$ComputerData.SystemSKU
+		if (($ComputerData.Manufacturer -eq "Microsoft") -and -not [string]::IsNullOrWhiteSpace($surfaceSystemSKU)) {
+			$surfaceSystemSKU = $surfaceSystemSKU.Replace("(", "").Replace(")", "")
+		}
+		if (($ComputerData.Manufacturer -eq "Microsoft") -and -not [string]::IsNullOrWhiteSpace($surfaceSystemSKU) -and
+			$DriverPackageInput -match ("(?<![A-Za-z0-9_])" + [regex]::Escape($surfaceSystemSKU) + "(?![A-Za-z0-9_])")) {
+			Write-CMLogEntry -Value " - Matched SystemSKU: $($ComputerData.SystemSKU)" -Severity 1
+			$SystemSKUDetectionResult.SystemSKUValue = $ComputerData.SystemSKU
+			$SystemSKUDetectionResult.Detected = $true
+			return $SystemSKUDetectionResult
+		}
 		return $SystemSKUDetectionResult
 	}
 
@@ -3007,7 +3023,7 @@ public static class AdminServiceCertificateValidation
 	}
 
 	Write-CMLogEntry -Value "[ApplyDriverPackage]: Apply Driver Package process initiated" -Severity 1
-	Write-CMLogEntry -Value " - Script version: 4.4.2" -Severity 1
+	Write-CMLogEntry -Value " - Script version: 4.4.3" -Severity 1
 	if ($PSCmdLet.ParameterSetName -like "Debug") {
 		Write-CMLogEntry -Value " - Apply driver package process initiated in debug mode" -Severity 1
 	}

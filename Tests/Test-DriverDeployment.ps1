@@ -156,6 +156,18 @@ foreach ($Case in @(
     $Result = Confirm-SystemSKU -DriverPackageInput $Case[0] -ComputerData ([pscustomobject]@{ SystemSKU = $Case[1]; FallbackSKU = "" })
     if ($Result.Detected -ne $Case[2]) { throw "Incorrect SKU match: $($Case -join ', ')" }
 }
+$Result = Confirm-SystemSKU -DriverPackageInput "Microsoft Surface_Pro_7+_1960 Package" -ComputerData ([pscustomobject]@{
+    Manufacturer = "Microsoft"
+    SystemSKU = "Surface_Pro_7+_1960"
+    FallbackSKU = ""
+})
+if (-not $Result.Detected -or $Result.SystemSKUValue -ne "Surface_Pro_7+_1960") { throw "Surface SKU description match failed" }
+$Result = Confirm-SystemSKU -DriverPackageInput "Microsoft Surface 142" -ComputerData ([pscustomobject]@{
+    Manufacturer = "Microsoft"
+    SystemSKU = "42"
+    FallbackSKU = ""
+})
+if ($Result.Detected) { throw "Surface SKU substring collision was accepted" }
 $Result = Confirm-SystemSKU -DriverPackageInput "42;43" -ComputerData ([pscustomobject]@{ SystemSKU = ""; FallbackSKU = "43" })
 if (-not $Result.Detected -or $Result.SystemSKUValue -ne "43") { throw "Fallback SKU failed" }
 $Result = Confirm-SystemSKU -DriverPackageInput "FZ55-3" -ComputerData ([pscustomobject]@{ Manufacturer = "Panasonic"; SystemSKU = "FZ55-3H"; FallbackSKU = "" })
