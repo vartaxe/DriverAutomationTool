@@ -104,7 +104,10 @@ AfterAll {
 Describe 'Headless per-model outcome collection' {
     It 'passes configuration and boolean values to the startup dashboard' {
         $config = [pscustomobject]@{
-            Models = @([pscustomobject]@{ OEM = 'Dell' })
+            Models = @(
+                [pscustomobject]@{ OEM = 'Dell'; Model = 'Latitude 7450'; OS = 'Windows 10' }
+                [pscustomobject]@{ OEM = 'Dell'; Model = 'Latitude 7450'; OS = 'Windows 11' }
+            )
             Platform = 'Configuration Manager'; ConfigMgr = [pscustomobject]@{ SiteServer = 'site01' }
             OS = @('Windows 10', 'Windows 11'); Architecture = 'x64'; PackageType = 'Drivers'
             CleanTempOnExit = $false; WimEngine = 'wimlib'; CompressionLevel = 'fast'

@@ -55,6 +55,8 @@ Describe 'Launcher dashboard settings' {
         $saved = [pscustomobject]@{
             TempStoragePath = 'C:\DAT\Temp'; SelectedOEMs = 'Dell,HP'; OS = 'Windows 11'
             IntuneChunkSizeMB = 8; BinaryDiffReplication = 0; CleanTempOnExit = 1
+            DellBiosLogoAction = 'Preserve'; DownloadOnlyExtractContent = 0
+            TeamsNotificationsEnabled = 1; MaintenanceWindowEnabled = 0
             ProxyPassword = 'do-not-display'; UnrelatedSetting = 'do-not-display'
         }
         $result = ConvertTo-DATLauncherDashboardConfig -SavedConfig $saved -Version '1.0'
@@ -63,6 +65,10 @@ Describe 'Launcher dashboard settings' {
         $result.ChunkSize | Should -Be 8
         $result.BinaryDiff | Should -BeFalse
         $result.CleanOnExit | Should -BeTrue
+        $result.DellLogoAction | Should -BeExactly 'Preserve'
+        $result.DownloadExtract | Should -BeFalse
+        $result.TeamsEnabled | Should -BeTrue
+        $result.MaintenanceEnabled | Should -BeFalse
         $result.ContainsKey('WIMEngine') | Should -BeFalse
         ($result.Values -join ',') | Should -Not -Match 'do-not-display'
     }
@@ -158,7 +164,13 @@ Describe 'DAT.ConsoleUI rendering' {
                 $skipped = @(Show-DATStartupScreen -Config @{ SelectedOEMs='Dell' } -SkipNetworkCheck 6>&1)
                 ($skipped -join "`n") | Should -Match 'Network: ○ Not checked'
                 ($skipped -join "`n") | Should -Match 'Storage: ⚠ Unavailable'
-                Should -Invoke Test-DATOEMReachability -Times 2 -Exactly
+                $Script:UseAnsi = $false
+                $hpLines = @(Show-DATStartupScreen -Config @{ SelectedOEMs='HP' } 6>&1)
+                foreach ($line in $hpLines) {
+                    $plain = [string]$line
+                    if ($plain) { $plain.Length | Should -Be 82 }
+                }
+                Should -Invoke Test-DATOEMReachability -Times 3 -Exactly
             } finally {
                 $Script:UseAnsi = $savedAnsi
                 $Script:DATTheme = $savedTheme

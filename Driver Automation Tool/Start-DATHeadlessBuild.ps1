@@ -109,7 +109,7 @@ if (Get-Command Show-DATStartupScreen -ErrorAction SilentlyContinue) {
         TempStorage = $storagePath
         PkgStorage = $packagePath
         SelectedOEMs = ($headlessOEMs -join ', ')
-        ModelCount = @($config.Models).Count
+        ModelCount = @($config.Models | Group-Object OEM, Model).Count
         OS = (@($config.OS) -join ', ')
         Architecture = [string]$config.Architecture
         Platform = [string]$config.Platform

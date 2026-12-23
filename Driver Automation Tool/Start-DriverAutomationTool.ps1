@@ -141,6 +141,7 @@ function ConvertTo-DATLauncherDashboardConfig {
         SiteServer = 'SiteServer'; TempStorage = 'TempStoragePath'; PkgStorage = 'PackageStoragePath'
         SelectedOEMs = 'SelectedOEMs'; OS = 'OS'; Architecture = 'Architecture'; Platform = 'Platform'
         PackageType = 'PackageType'; WIMEngine = 'WimEngine'; DISMCompress = 'DismCompression'
+        DellLogoAction = 'DellBiosLogoAction'
         ChunkSize = 'IntuneChunkSizeMB'; ParallelUps = 'IntuneParallelUploads'
         CURLMode = 'CurlRunMode'; CURLSource = 'CurlSource'; ProxyMode = 'ProxyMode'
     }
@@ -148,10 +149,15 @@ function ConvertTo-DATLauncherDashboardConfig {
         $property = $SavedConfig.PSObject.Properties[$names[$key]]
         if ($null -ne $property -and $null -ne $property.Value) { $result[$key] = $property.Value }
     }
-    foreach ($entry in @(@('BinaryDiff', 'BinaryDiffReplication'), @('CleanOnExit', 'CleanTempOnExit'))) {
-        $property = $SavedConfig.PSObject.Properties[$entry[1]]
+    $booleanNames = @{
+        BinaryDiff = 'BinaryDiffReplication'; CleanOnExit = 'CleanTempOnExit'
+        DownloadExtract = 'DownloadOnlyExtractContent'; TeamsEnabled = 'TeamsNotificationsEnabled'
+        MaintenanceEnabled = 'MaintenanceWindowEnabled'
+    }
+    foreach ($key in $booleanNames.Keys) {
+        $property = $SavedConfig.PSObject.Properties[$booleanNames[$key]]
         if ($null -ne $property -and ($property.Value -ceq 0 -or $property.Value -ceq 1)) {
-            $result[$entry[0]] = ($property.Value -eq 1)
+            $result[$key] = ($property.Value -eq 1)
         }
     }
     return $result

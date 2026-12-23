@@ -269,7 +269,7 @@ function Show-DATStartupScreen {
             }
         }catch{}
         if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset) HP CMSL: $($hpColor)$hpStatus$($t.Reset)$(' '*[Math]::Max(1,$inner-10-$hpStatus.Length))$frame│$($t.Reset)"}
-        else{Write-Host "  │ HP CMSL: $hpStatus $(" "*[Math]::Max(1,$inner-10-$hpStatus.Length))│"}
+        else{Write-Host "  │ HP CMSL: $hpStatus$(" "*[Math]::Max(0,$inner-10-$hpStatus.Length))│"}
     }
 
     Write-Host "  $frame├$('─'*$inner)┤$($t.Reset)"
