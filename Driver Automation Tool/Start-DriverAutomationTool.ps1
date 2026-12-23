@@ -1,4 +1,4 @@
-<#
+﻿<#
     Driver Automation Tool v2.0 -- Launcher
     Run this script to start the application
 
@@ -120,24 +120,25 @@ function Write-DATLaunchBanner {
     [CmdletBinding()]
     param ()
 
-    $banner = @"
-
-    ____       _
-   / __ \_____(_)   _____  _____
-  / / / / ___/ / | / / _ \/ ___/
- / /_/ / /  / /| |/ /  __/ /
-/_____/_/  /_/ |___/\___/_/              __  _
-   /   | __  __/ /_____  ____ ___  ____/ /_(_)___  ____
-  / /| |/ / / / __/ __ \/ __ ``__ \/ __  / __/ / __ \/ __ \
- / ___ / /_/ / /_/ /_/ / / / / / / /_/ / /_/ / /_/ / / / /
-/_/  |_\__,_/\__/\____/_/ /_/ /_/\__,_/\__/_/\____/_/ /_/
-  /_  __/___  ____  / /
-   / / / __ \/ __ \/ /
-  / / / /_/ / /_/ / /
- /_/  \____/\____/_/
-
-"@
-    Write-Host $banner -ForegroundColor Cyan
+    $consoleModule = Join-Path $PSScriptRoot 'Modules\DAT.ConsoleUI\DAT.ConsoleUI.psm1'
+    if (Test-Path -LiteralPath $consoleModule) {
+        Import-Module $consoleModule -Force -ErrorAction Stop
+        $manifestPath = Join-Path $PSScriptRoot 'Modules\DriverAutomationToolCore\DriverAutomationToolCore.psd1'
+        $version = '10.5.9'
+        if (Test-Path -LiteralPath $manifestPath) {
+            try {
+                $manifestData = Import-PowerShellDataFile -LiteralPath $manifestPath -ErrorAction Stop
+                $version = [string]$manifestData.ModuleVersion
+            } catch { }
+        }
+        Show-DATStartupScreen -Config @{
+            Version = $version
+            RegistryPath = 'HKLM:\SOFTWARE\DriverAutomationTool'
+            TempStorage = $env:TEMP
+        }
+    } else {
+        Write-Host 'Driver Automation Tool' -ForegroundColor Cyan
+    }
 }
 
 # Display launch banner
