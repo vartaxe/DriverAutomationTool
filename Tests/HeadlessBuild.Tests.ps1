@@ -151,6 +151,49 @@ Describe 'Headless per-model outcome collection' {
         Should -Invoke Show-DATBuildSummary -Times 0 -Exactly
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like '*No per-model outcomes were recorded*' }
     }
+
+    It 'returns the recorded outcomes and exit code as an object' {
+        $modelResults = [System.Collections.Generic.List[object]]::new()
+        $modelResults.Add([pscustomobject]@{
+            OEM='Dell'; Model='Example'; DriverStatus='Failed'; BIOSStatus=''; Warning=''
+        })
+        $headlessStopwatch = [Diagnostics.Stopwatch]::StartNew()
+        $buildExitCode = 1
+        $PassThru = $true
+        $AsJson = $false
+        $summary = . $summaryRendering
+        $summary.Failed | Should -Be 1
+        $summary.Results[0].DriverStatus | Should -Be 'Failed'
+        $summary.ExitCode | Should -Be 1
+        $buildExitCode | Should -Be 1
+    }
+
+    It 'returns valid JSON for an interrupted build with no recorded models' {
+        $modelResults = [System.Collections.Generic.List[object]]::new()
+        $headlessStopwatch = [Diagnostics.Stopwatch]::StartNew()
+        $buildExitCode = 2
+        $PassThru = $false
+        $AsJson = $true
+        $json = . $summaryRendering
+        $summary = $json | ConvertFrom-Json
+        $summary.TotalModels | Should -Be 0
+        @($summary.Results).Count | Should -Be 0
+        $summary.ExitCode | Should -Be 2
+        $buildExitCode | Should -Be 2
+    }
+
+    It 'fails a successful build when requested structured output cannot be rendered' {
+        $modelResults = [System.Collections.Generic.List[object]]::new()
+        $headlessStopwatch = [Diagnostics.Stopwatch]::StartNew()
+        $buildExitCode = 0
+        $PassThru = $true
+        $AsJson = $false
+        Mock Show-DATBuildSummary { throw 'Summary unavailable' }
+        Mock Write-Warning {}
+        . $summaryRendering
+        $buildExitCode | Should -Be 1
+        Should -Invoke Write-Warning -Times 1 -Exactly
+    }
 }
 
 Describe 'Scheduled build configuration round trips' {
