@@ -111,6 +111,58 @@ if (-not $isAdmin) {
     exit 1
 }
 
+function ConvertTo-DATLauncherDashboardConfig {
+    <#
+    .SYNOPSIS
+        Maps saved non-secret preferences to startup dashboard values.
+    .DESCRIPTION
+        Copies only supported saved settings; absent values remain unavailable.
+    .PARAMETER SavedConfig
+        Saved registry properties, or null when no preferences exist.
+    .PARAMETER Version
+        Version read from the application manifest.
+    .OUTPUTS
+        System.Collections.Hashtable
+    .EXAMPLE
+        ConvertTo-DATLauncherDashboardConfig -SavedConfig $savedConfig -Version '10.5.9'
+    .NOTES
+        Saved settings may be adjusted when the graphical interface loads.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param (
+        [AllowNull()][object]$SavedConfig,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    $result = @{ Version = $Version; RegistryPath = 'HKLM:\SOFTWARE\DriverAutomationTool' }
+    if ($null -eq $SavedConfig) { return $result }
+    $names = @{
+        SiteServer = 'SiteServer'; TempStorage = 'TempStoragePath'; PkgStorage = 'PackageStoragePath'
+        SelectedOEMs = 'SelectedOEMs'; OS = 'OS'; Architecture = 'Architecture'; Platform = 'Platform'
+        PackageType = 'PackageType'; WIMEngine = 'WimEngine'; DISMCompress = 'DismCompression'
+        DellLogoAction = 'DellBiosLogoAction'
+        ChunkSize = 'IntuneChunkSizeMB'; ParallelUps = 'IntuneParallelUploads'
+        CURLMode = 'CurlRunMode'; CURLSource = 'CurlSource'; ProxyMode = 'ProxyMode'
+    }
+    foreach ($key in $names.Keys) {
+        $property = $SavedConfig.PSObject.Properties[$names[$key]]
+        if ($null -ne $property -and $null -ne $property.Value) { $result[$key] = $property.Value }
+    }
+    $booleanNames = @{
+        BinaryDiff = 'BinaryDiffReplication'; CleanOnExit = 'CleanTempOnExit'
+        DownloadExtract = 'DownloadOnlyExtractContent'; TeamsEnabled = 'TeamsNotificationsEnabled'
+        MaintenanceEnabled = 'MaintenanceWindowEnabled'
+    }
+    foreach ($key in $booleanNames.Keys) {
+        $property = $SavedConfig.PSObject.Properties[$booleanNames[$key]]
+        if ($null -ne $property -and ($property.Value -ceq 0 -or $property.Value -ceq 1)) {
+            $result[$key] = ($property.Value -eq 1)
+        }
+    }
+    return $result
+}
+
 function Write-DATLaunchBanner {
     <#
     .SYNOPSIS
@@ -131,11 +183,17 @@ function Write-DATLaunchBanner {
                 $version = [string]$manifestData.ModuleVersion
             } catch { }
         }
-        Show-DATStartupScreen -Config @{
-            Version = $version
-            RegistryPath = 'HKLM:\SOFTWARE\DriverAutomationTool'
-            TempStorage = $env:TEMP
+        $savedConfig = $null
+        try {
+            $savedConfig = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\DriverAutomationTool' -ErrorAction Stop
+        } catch {
+            if ($_.CategoryInfo.Category -ne [System.Management.Automation.ErrorCategory]::ObjectNotFound) {
+                Write-Warning "Could not read saved dashboard settings: $($_.Exception.Message)"
+            }
         }
+        $dashboard = ConvertTo-DATLauncherDashboardConfig -SavedConfig $savedConfig -Version $version
+        Write-Host '[Startup] Showing saved settings; the UI may change them while loading.'
+        Show-DATStartupScreen -Config $dashboard -SkipNetworkCheck
     } else {
         Write-Host 'Driver Automation Tool' -ForegroundColor Cyan
     }

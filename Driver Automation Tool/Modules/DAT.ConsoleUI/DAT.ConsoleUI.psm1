@@ -181,14 +181,16 @@ function Test-DATOEMReachability {
 
 function Show-DATStartupScreen {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][hashtable]$Config,[switch]$Headless)
-    $t=$Script:DATTheme
+    param([Parameter(Mandatory)][hashtable]$Config,[switch]$Headless,[switch]$SkipNetworkCheck)
+    $t=if($Script:UseAnsi){$Script:DATTheme}else{
+        @{ Border=''; Reset=''; Cyan=''; Bold=''; Amber=''; Green=''; Red=''; Label=''; Val='' }
+    }
     $inner=78
     $isHeadless=$Headless.IsPresent -or -not [Environment]::UserInteractive -or [Console]::IsOutputRedirected
     $version=if($Config.Version){[string]$Config.Version}else{'10.5.9'}
     $title="  ⚙↗  DRIVER AUTOMATION TOOL  v$version"
     $badge=if($isHeadless){'[HEADLESS]'}else{' '}
-    $titlePlain="$title $(' ' * [Math]::Max(1,$inner-$title.Length-$badge.Length))$badge"
+    $titlePlain="$title$(' ' * [Math]::Max(1,$inner-$title.Length-$badge.Length))$badge"
     $frame=$t.Border
     Write-Host "  $frame╭$('─'*$inner)╮$($t.Reset)"
     if($Script:UseAnsi){
@@ -202,17 +204,20 @@ function Show-DATStartupScreen {
     $seven=$null
     $sevenCmd=Get-Command 7z.exe -ErrorAction SilentlyContinue
     if($sevenCmd){$sevenText='✔ 7-Zip'}elseif(Test-Path "$env:ProgramFiles\7-Zip\7z.exe"){$sevenText='✔ 7-Zip'}else{$sevenText='◌ DISM'}
-    $temp=[string]$(if($Config.TempStorage){$Config.TempStorage}else{$env:TEMP})
+    $temp=[string]$Config.TempStorage
     $drive=$null
     try{$drive=Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0,1)) -ErrorAction Stop}catch{}
     $freeGb=if($drive){[Math]::Round($drive.Free/1GB,1)}else{$null}
-    $diskText=if($null-ne$freeGb){if($freeGb-ge20){'✔'}elseif($freeGb-ge5){'⚠'}else{'✖'}}else{'⚠'}
-    $diskText="$diskText $freeGb GB"
+    $diskText=if($null-ne$freeGb){$symbol=if($freeGb-ge20){'✔'}elseif($freeGb-ge5){'⚠'}else{'✖'}; "$symbol $freeGb GB"}else{'⚠ Unavailable'}
     $selected=@()
     if($Config.SelectedOEMs){$selected=@([string]$Config.SelectedOEMs -split '[,;]' | ForEach-Object{$_.Trim()}|Where-Object{$_})}
-    $reach=Test-DATOEMReachability -OEMs $selected
-    $online=@($reach.Values|Where-Object{$_}).Count
-    $networkText=if($selected.Count-eq0){'○ No OEM selected'}elseif($online-eq$selected.Count){"✔ $online/$($selected.Count) OEMs"}else{"⚠ $online/$($selected.Count) OEMs"}
+    if($SkipNetworkCheck){
+        $networkText='○ Not checked'
+    }else{
+        $reach=Test-DATOEMReachability -OEMs $selected
+        $online=@($reach.Values|Where-Object{$_}).Count
+        $networkText=if($selected.Count-eq0){'○ No OEM selected'}elseif($online-eq$selected.Count){"✔ $online/$($selected.Count) OEMs"}else{"⚠ $online/$($selected.Count) OEMs"}
+    }
 
     $checks=@(
         @('Elevation',$adminText),
@@ -264,31 +269,30 @@ function Show-DATStartupScreen {
             }
         }catch{}
         if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset) HP CMSL: $($hpColor)$hpStatus$($t.Reset)$(' '*[Math]::Max(1,$inner-10-$hpStatus.Length))$frame│$($t.Reset)"}
-        else{Write-Host "  │ HP CMSL: $hpStatus $(" "*[Math]::Max(1,$inner-10-$hpStatus.Length))│"}
+        else{Write-Host "  │ HP CMSL: $hpStatus$(" "*[Math]::Max(0,$inner-10-$hpStatus.Length))│"}
     }
 
     Write-Host "  $frame├$('─'*$inner)┤$($t.Reset)"
+    $legend=' ● supplied  ○ false  ◌ unavailable'
+    Write-Host "  $frame│$($t.Reset)$($legend.PadRight($inner))$frame│$($t.Reset)"
     $sections=@(
-        @{Name='Environment & Paths';Keys=@('RegistryPath','SiteServer','TempStorage','PkgStorage','Telemetry')},
-        @{Name='Target Hardware & Platform';Keys=@('SelectedOEMs','OS','Architecture','Platform','PackageType')},
-        @{Name='Packaging & Engine';Keys=@('WIMEngine','DISMCompress','ChunkSize','ParallelUps','BinaryDiff')},
-        @{Name='Network & Downloads';Keys=@('CURLMode','CURLSource','ProxyMode','HPDownloads','CleanOnExit')}
+        @{Name='Environment & Paths';Keys=@('RegistryPath','SiteServer','TempStorage','PkgStorage','Telemetry','CleanOnExit')},
+        @{Name='Target Hardware & Platform';Keys=@('SelectedOEMs','ModelCount','OS','Architecture','Platform','PackageType')},
+        @{Name='Packaging & Engine';Keys=@('WIMEngine','DISMCompress','ChunkSize','ParallelUps','BinaryDiff','DellLogoAction','DownloadExtract')},
+        @{Name='Network & Downloads';Keys=@('CURLMode','CURLSource','ProxyMode','HPDownloads','TeamsEnabled','MaintenanceEnabled','DisableRestart')}
     )
     foreach($section in $sections){
         $heading=" $($section.Name)"
         if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset)$($t.Cyan)$heading$($t.Reset)$(' '*[Math]::Max(1,$inner-$heading.Length))$frame│$($t.Reset)"}
         else{Write-Host "  │$heading$(' '*[Math]::Max(1,$inner-$heading.Length))│"}
         foreach($key in $section.Keys){
-            $value=if($Config.ContainsKey($key)-and $null-ne$Config[$key]){[string]$Config[$key]}else{'(not configured)'}
-            $plainKey="  $key"
-            $keyWidth=18
-            $valueWidth=$inner-$keyWidth
-            $plainKey=$plainKey.PadRight($keyWidth)
-            $value=Truncate-DATText -Value $value -Width $valueWidth
-            $value=$value.PadRight($valueWidth)
-            $line=" $plainKey $value "
-            $line=$line.PadRight($inner)
-            if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset)$($t.Label)$($plainKey)$($t.Reset)$($t.Val)$value$($t.Reset)$frame│$($t.Reset)"}
+            $hasValue=$Config.ContainsKey($key) -and $null -ne $Config[$key] -and -not [string]::IsNullOrWhiteSpace([string]$Config[$key])
+            $value=if($hasValue){[string]$Config[$key]}else{'(unavailable)'}
+            $indicator=if(-not $hasValue){'◌'}elseif($Config[$key] -is [bool] -and -not $Config[$key]){'○'}else{'●'}
+            $plainKey=("  $indicator $key").PadRight(24)
+            $value=(Truncate-DATText -Value $value -Width 51).PadRight(51)
+            $line=("$plainKey $value").PadRight($inner)
+            if($Script:UseAnsi){Write-Host "  $frame│$($t.Reset)$($t.Label)$plainKey$($t.Reset) $($t.Val)$value$($t.Reset)$(' '*($inner-76))$frame│$($t.Reset)"}
             else{Write-Host "  │$line│"}
         }
     }

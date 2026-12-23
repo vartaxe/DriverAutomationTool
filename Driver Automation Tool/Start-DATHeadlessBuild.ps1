@@ -100,7 +100,7 @@ if (Get-Command Show-DATStartupScreen -ErrorAction SilentlyContinue) {
     $headlessSiteServer = if ($config.Platform -eq 'Configuration Manager' -and $config.ConfigMgr) {
         [string]$config.ConfigMgr.SiteServer
     } else {
-        [string]$config.Platform
+        $null
     }
     Show-DATStartupScreen -Headless -Config @{
         Version = (Get-Module -Name DriverAutomationToolCore).Version.ToString()
@@ -109,11 +109,19 @@ if (Get-Command Show-DATStartupScreen -ErrorAction SilentlyContinue) {
         TempStorage = $storagePath
         PkgStorage = $packagePath
         SelectedOEMs = ($headlessOEMs -join ', ')
-        OS = [string]$config.OS
+        ModelCount = @($config.Models | Group-Object OEM, Model).Count
+        OS = (@($config.OS) -join ', ')
         Architecture = [string]$config.Architecture
         Platform = [string]$config.Platform
         PackageType = [string]$config.PackageType
-        CleanOnExit = [string]$config.CleanTempOnExit
+        CleanOnExit = [bool]$config.CleanTempOnExit
+        WIMEngine = $config.WimEngine
+        DISMCompress = $config.CompressionLevel
+        DellLogoAction = $config.DellBiosLogoAction
+        DownloadExtract = [bool]$config.DownloadOnlyExtractContent
+        TeamsEnabled = [bool]$config.TeamsNotificationsEnabled
+        MaintenanceEnabled = [bool]$config.MaintenanceWindowEnabled
+        DisableRestart = [bool]$config.DisableRestart
     }
 }
 

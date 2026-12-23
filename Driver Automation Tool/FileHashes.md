@@ -25,8 +25,8 @@ and publish a SHA256 checksum for the ZIP itself.
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 27.0 | `934332E424CC120CC5C47552AF547E2A9C1487D3EE4DD611D6B1276975BB7CFD` |
-| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 52.0 | `FA317E96AC38178261F34AC9E6B17A97F3174DA654F9F9970CF2C0336B952F30` |
+| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 29.7 | `D2150A91E6B4405878205D9CDDCEFFE21415069E4BA95F8858A65A52DFF51C79` |
+| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 52.4 | `DF6C2DE5D50982DB7C1910C3E1FF3A0C42885AC38BB0ED37417E4328B8AC71B9` |
 
 ## Core Module
 
@@ -34,7 +34,7 @@ and publish a SHA256 checksum for the ZIP itself.
 |------|------|-----------|--------|
 | DriverAutomationToolCore.psd1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psd1` | 9.6 | `3AA6C878ACA3EBE6327FDFF84A0ED600D4D6F75BB4B0045ED3A0D093C70D7C05` |
 | DriverAutomationToolCore.psm1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psm1` | 1998.0 | `3B05C291FD766F62E87CA56BAE40E994719E39FC3C697F98E0387493F0A48D21` |
-| DAT.ConsoleUI.psm1 | `Modules/DAT.ConsoleUI/DAT.ConsoleUI.psm1` | 19.2 | `CC9714C12C9CDCD0BC64C65A8FABC28DC2E14052F26A441986FB3CF01AF764F8` |
+| DAT.ConsoleUI.psm1 | `Modules/DAT.ConsoleUI/DAT.ConsoleUI.psm1` | 19.7 | `2E582AE3424A42F5D35575BC982E49298FD9E457EE2769536843785C74D52AE4` |
 | Deploy-BIOSPassword-Detection.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Detection.ps1` | 1.8 | `84E55B09DA36DC923479C4284B17161D169B11621F91E79F48985DCAD36697C0` |
 | Deploy-BIOSPassword-Remediation.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Remediation.ps1` | 3.3 | `B52B0003365129380D71751DEA81329F1844EB307A5C55BAC8D621BCF0BFD838` |
 | Import-CMOfflinePackages.ps1 | `Modules/DriverAutomationToolCore/Templates/Import-CMOfflinePackages.ps1` | 10.1 | `0CEAEA94C1FDEA9899E1ECB59E32CC46363474DF3CB235CE2834578A8057B9DA` |
