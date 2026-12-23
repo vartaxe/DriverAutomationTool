@@ -17,7 +17,7 @@ and publish a SHA256 checksum for the ZIP itself.
 | | |
 |---|---|
 | Version | `10.5.9.0` |
-| Generated (UTC) | 2026-12-22 13:42:46 |
+| Generated (UTC) | 2026-12-22 22:44:17 |
 | Files | 20 |
 | Algorithm | SHA256 |
 
@@ -54,10 +54,10 @@ and publish a SHA256 checksum for the ZIP itself.
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
 | Invoke-CMApplyDriverPackage.ps1 | `Scripts/Invoke-CMApplyDriverPackage.ps1` | 168.4 | `6F6208502F293884B4B2C7D210AF857B72B8B98F4A798F65B37E3F2DEB0C58D5` |
-| Invoke-CMDownloadBIOSPackage.ps1 | `Scripts/Invoke-CMDownloadBIOSPackage.ps1` | 111.1 | `206B28228206797631D201420DFD9C3BB273B05AD438FE1C6CD86291696BF7FA` |
+| Invoke-CMDownloadBIOSPackage.ps1 | `Scripts/Invoke-CMDownloadBIOSPackage.ps1` | 110.8 | `CECA9B28002BFD23443F13449688AC468F4C75A3409DFF0D6B7888F2126A3972` |
 | Invoke-DellBIOSUpdate.ps1 | `Scripts/Invoke-DellBIOSUpdate.ps1` | 20.9 | `3601FF8D76D2BEBD695C54AC533EA232B16DF9C8A6A33BC270317836F989E62B` |
 | Invoke-HPBIOSUpdate.ps1 | `Scripts/Invoke-HPBIOSUpdate.ps1` | 16.1 | `6BC4A441BDC949D0846D101DE430B4E5706ED8ADC1371751D8122E53279A8340` |
-| Invoke-LenovoBIOSUpdate.ps1 | `Scripts/Invoke-LenovoBIOSUpdate.ps1` | 17.2 | `F58CBEB46260958712F35043D5E96865B51873F927533208CA9A5770AB3506A0` |
+| Invoke-LenovoBIOSUpdate.ps1 | `Scripts/Invoke-LenovoBIOSUpdate.ps1` | 16.9 | `EC9BC31ECEA342FA0903435B79853F073F4E82416F53B1EF48E741B8035B7289` |
 | Invoke-MicrosoftBIOSUpdate.ps1 | `Scripts/Invoke-MicrosoftBIOSUpdate.ps1` | 8.0 | `75ADC861848562C7AFF0C326193EC94F29F8F7F602F3152501A9B0A0809EB053` |
 | Remove-DATStaleBIOSMarkers.ps1 | `Scripts/Remove-DATStaleBIOSMarkers.ps1` | 5.4 | `D247574816F6CE10F0936F107F45430D4A91A45F8330D1AAFF17AB80036BFC41` |
 

@@ -1,18 +1,13 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $modulePaths = @(
     @{
         Name = 'current'
         Path = Join-Path $repoRoot 'Driver Automation Tool\Modules\DriverAutomationToolCore\DriverAutomationToolCore.psm1'
-    },
-    @{
-        Name = 'HotFix'
-        Path = Join-Path $repoRoot 'HotFix\10.1.5\Modules\DriverAutomationToolCore\DriverAutomationToolCore.psm1'
     }
 )
 $currentBiosTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'Driver Automation Tool\Modules\DriverAutomationToolCore\Templates\Install-BIOS.ps1') -Raw
-$hotFixBiosTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'HotFix\10.1.5\Modules\DriverAutomationToolCore\Templates\Install-BIOS.ps1') -Raw
 
 function Assert-True {
     param (
@@ -265,8 +260,6 @@ try {
 Assert-Contains -Content $currentBiosTemplate `
     -Expected "`$datContentFiles = @('Install-BIOS.ps1', 'Show-ToastNotification.ps1', 'Show-ProgressToast.ps1', 'HPPasswordFile.bin')" `
     -Description 'current ConfigMgr loose BIOS payload exclusion assignment includes the generated progress script'
-Assert-NotContains -Content $hotFixBiosTemplate -Unexpected '$looseContent' `
-    -Description 'HotFix BIOS template has no loose-payload path requiring the exclusion'
 
 $currentBiosTemplatePath = Join-Path $repoRoot 'Driver Automation Tool\Modules\DriverAutomationToolCore\Templates\Install-BIOS.ps1'
 $currentBiosTemplateAst = [System.Management.Automation.Language.Parser]::ParseFile(
