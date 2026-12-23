@@ -12,6 +12,23 @@ BeforeAll {
         TempStorage=$env:TEMP; PkgStorage=$env:TEMP; Telemetry='Not opted in'; SelectedOEMs='HP, Dell'
         OS='Windows 11'; Architecture='x64'; Platform='WIM Package Only'; PackageType='BIOS'
     }
+    $launcherPath = Join-Path $PSScriptRoot '..\Driver Automation Tool\Start-DriverAutomationTool.ps1'
+    $launcherAst = [Management.Automation.Language.Parser]::ParseFile($launcherPath, [ref]$null, [ref]$null)
+    $mapper = $launcherAst.Find({
+        param($item)
+        $item -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $item.Name -eq 'ConvertTo-DATLauncherDashboardConfig'
+    }, $true)
+    if ($null -eq $mapper) { throw 'Launcher dashboard mapper not found' }
+    . ([scriptblock]::Create($mapper.Extent.Text))
+    $banner = $launcherAst.Find({
+        param($item)
+        $item -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $item.Name -eq 'Write-DATLaunchBanner'
+    }, $true)
+    if ($null -eq $banner) { throw 'Launcher banner not found' }
+    $launcherDirectory = (Split-Path -Parent $launcherPath).Replace("'", "''")
+    . ([scriptblock]::Create($banner.Extent.Text.Replace('$PSScriptRoot', "'$launcherDirectory'")))
 }
 
 Describe 'DAT.ConsoleUI compatibility' {
@@ -30,6 +47,48 @@ Describe 'DAT.ConsoleUI compatibility' {
         $errors | Should -BeNullOrEmpty
         $bytes=[System.IO.File]::ReadAllBytes($ModulePath)
         $bytes[0,1,2] | Should -Be @(0xEF,0xBB,0xBF)
+    }
+}
+
+Describe 'Launcher dashboard settings' {
+    It 'maps saved values without including credentials or inventing defaults' {
+        $saved = [pscustomobject]@{
+            TempStoragePath = 'C:\DAT\Temp'; SelectedOEMs = 'Dell,HP'; OS = 'Windows 11'
+            IntuneChunkSizeMB = 8; BinaryDiffReplication = 0; CleanTempOnExit = 1
+            ProxyPassword = 'do-not-display'; UnrelatedSetting = 'do-not-display'
+        }
+        $result = ConvertTo-DATLauncherDashboardConfig -SavedConfig $saved -Version '1.0'
+        $result.TempStorage | Should -BeExactly 'C:\DAT\Temp'
+        $result.SelectedOEMs | Should -BeExactly 'Dell,HP'
+        $result.ChunkSize | Should -Be 8
+        $result.BinaryDiff | Should -BeFalse
+        $result.CleanOnExit | Should -BeTrue
+        $result.ContainsKey('WIMEngine') | Should -BeFalse
+        ($result.Values -join ',') | Should -Not -Match 'do-not-display'
+    }
+
+    It 'keeps absent and invalid saved values unavailable' {
+        $empty = ConvertTo-DATLauncherDashboardConfig -SavedConfig $null -Version '1.0'
+        $empty.ContainsKey('TempStorage') | Should -BeFalse
+        $invalid = ConvertTo-DATLauncherDashboardConfig -SavedConfig ([pscustomobject]@{
+            BinaryDiffReplication = 3; CleanTempOnExit = $null
+        }) -Version '1.0'
+        $invalid.ContainsKey('BinaryDiff') | Should -BeFalse
+        $invalid.ContainsKey('CleanOnExit') | Should -BeFalse
+    }
+
+    It 'passes saved settings to the launcher dashboard without network checks' {
+        Mock Test-Path { $true }
+        Mock Import-Module {}
+        Mock Import-PowerShellDataFile { @{ ModuleVersion = '1.0' } }
+        Mock Get-ItemProperty { [pscustomobject]@{ SelectedOEMs='Dell'; TempStoragePath='C:\DAT\Temp' } }
+        Mock Show-DATStartupScreen {}
+        Mock Write-Host {}
+        Write-DATLaunchBanner
+        Should -Invoke Show-DATStartupScreen -Times 1 -Exactly -ParameterFilter {
+            $SkipNetworkCheck -and $Config.SelectedOEMs -eq 'Dell' -and
+                $Config.TempStorage -eq 'C:\DAT\Temp' -and $Config.Version -eq '1.0'
+        }
     }
 }
 
@@ -56,7 +115,7 @@ Describe 'DAT.ConsoleUI rendering' {
         Get-Content -LiteralPath $testLog -Raw | Should -Match 'type="2"'
     }
 
-    It 'renders the same aligned settings and indicators in ANSI and legacy modes' {
+    It 'aligns both console modes and skips optional network checks' {
         InModuleScope DAT.ConsoleUI {
             Mock Test-DATOEMReachability { @{} }
             $config = @{
@@ -67,6 +126,7 @@ Describe 'DAT.ConsoleUI rendering' {
                 CleanOnExit = $false
                 TeamsEnabled = $true
             }
+
             $linesByMode = @()
             $savedAnsi = $Script:UseAnsi
             $savedTheme = $Script:DATTheme
@@ -95,6 +155,10 @@ Describe 'DAT.ConsoleUI rendering' {
                     ($lines -join "`n") | Should -Match ('x{50}…')
                 }
                 ($linesByMode[0] -join "`n") | Should -BeExactly ($linesByMode[1] -join "`n")
+                $skipped = @(Show-DATStartupScreen -Config @{ SelectedOEMs='Dell' } -SkipNetworkCheck 6>&1)
+                ($skipped -join "`n") | Should -Match 'Network: ○ Not checked'
+                ($skipped -join "`n") | Should -Match 'Storage: ⚠ Unavailable'
+                Should -Invoke Test-DATOEMReachability -Times 2 -Exactly
             } finally {
                 $Script:UseAnsi = $savedAnsi
                 $Script:DATTheme = $savedTheme

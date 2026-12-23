@@ -181,7 +181,7 @@ function Test-DATOEMReachability {
 
 function Show-DATStartupScreen {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][hashtable]$Config,[switch]$Headless)
+    param([Parameter(Mandatory)][hashtable]$Config,[switch]$Headless,[switch]$SkipNetworkCheck)
     $t=if($Script:UseAnsi){$Script:DATTheme}else{
         @{ Border=''; Reset=''; Cyan=''; Bold=''; Amber=''; Green=''; Red=''; Label=''; Val='' }
     }
@@ -204,17 +204,20 @@ function Show-DATStartupScreen {
     $seven=$null
     $sevenCmd=Get-Command 7z.exe -ErrorAction SilentlyContinue
     if($sevenCmd){$sevenText='✔ 7-Zip'}elseif(Test-Path "$env:ProgramFiles\7-Zip\7z.exe"){$sevenText='✔ 7-Zip'}else{$sevenText='◌ DISM'}
-    $temp=[string]$(if($Config.TempStorage){$Config.TempStorage}else{$env:TEMP})
+    $temp=[string]$Config.TempStorage
     $drive=$null
     try{$drive=Get-PSDrive -Name ([IO.Path]::GetPathRoot($temp).Substring(0,1)) -ErrorAction Stop}catch{}
     $freeGb=if($drive){[Math]::Round($drive.Free/1GB,1)}else{$null}
-    $diskText=if($null-ne$freeGb){if($freeGb-ge20){'✔'}elseif($freeGb-ge5){'⚠'}else{'✖'}}else{'⚠'}
-    $diskText="$diskText $freeGb GB"
+    $diskText=if($null-ne$freeGb){$symbol=if($freeGb-ge20){'✔'}elseif($freeGb-ge5){'⚠'}else{'✖'}; "$symbol $freeGb GB"}else{'⚠ Unavailable'}
     $selected=@()
     if($Config.SelectedOEMs){$selected=@([string]$Config.SelectedOEMs -split '[,;]' | ForEach-Object{$_.Trim()}|Where-Object{$_})}
-    $reach=Test-DATOEMReachability -OEMs $selected
-    $online=@($reach.Values|Where-Object{$_}).Count
-    $networkText=if($selected.Count-eq0){'○ No OEM selected'}elseif($online-eq$selected.Count){"✔ $online/$($selected.Count) OEMs"}else{"⚠ $online/$($selected.Count) OEMs"}
+    if($SkipNetworkCheck){
+        $networkText='○ Not checked'
+    }else{
+        $reach=Test-DATOEMReachability -OEMs $selected
+        $online=@($reach.Values|Where-Object{$_}).Count
+        $networkText=if($selected.Count-eq0){'○ No OEM selected'}elseif($online-eq$selected.Count){"✔ $online/$($selected.Count) OEMs"}else{"⚠ $online/$($selected.Count) OEMs"}
+    }
 
     $checks=@(
         @('Elevation',$adminText),
