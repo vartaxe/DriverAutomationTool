@@ -1,5 +1,16 @@
 # Cleanup
 
+## Retiring the 10.1.5 snapshot
+
+On 2026-12-22, removed the obsolete `HotFix/10.1.5` snapshot. All 13 paths
+have maintained equivalents under `Driver Automation Tool`; the historical
+files remain recoverable from Git history. Removed only snapshot-specific
+test cases and its unused CODEOWNERS entry. Current payload-integrity, OEM
+support, and driver-install result coverage remains in place. Historical
+release notes are unchanged.
+
+The earlier cleanup notes below describe their original implementation state.
+
 This pass was intentionally narrow to avoid changing the behavior of separately
 deployable scripts or the existing in-progress fixes.
 
@@ -130,8 +141,8 @@ existing utility-specific success handling is distinct from Dell's.
 processes, localized help fixtures, and mocked ACLs/callers. The installed
 English Windows tool was additionally tested with read-only `/?` only.
 No ownership/ACL changes, firmware operations, or live servicing were run.
-Historical `HotFix/10.1.5` ownership entry points remain unsupported snapshots,
-not silently updated or newly certified.
+Historical `HotFix/10.1.5` ownership entry points are no longer shipped; their
+removal does not certify historical code retained in Git.
 
 References: [Microsoft takeown documentation](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/takeown)
 and [Dell client BIOS DUP options and exit codes](https://www.dell.com/support/kbdoc/en-us/000148745/dup-bios-updates).
