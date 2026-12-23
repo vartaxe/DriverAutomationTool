@@ -10,13 +10,23 @@
     Path to a BuildConfig.json file. Defaults to Settings\BuildConfig.json in the data directory
     (%ProgramData%\Driver Automation Tool). A copy left in the program folder's
     Settings by an older version is used when the data directory has none.
+.PARAMETER PassThru
+    Return the final per-model summary as a PowerShell object, including the build exit code.
+.PARAMETER AsJson
+    Return the final per-model summary as a JSON string, including the build exit code.
+    Console messages are still emitted during the build; the complete native process output
+    is not a JSON document. Preflight failures that exit before processing have no summary.
 .NOTES
     Required Notice: Copyright (c) Maurice Daly. All rights reserved.
     License: PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
 #>
 [CmdletBinding()]
 param (
-    [string]$ConfigPath
+    [string]$ConfigPath,
+    [Parameter(ParameterSetName = 'Object')]
+    [switch]$PassThru,
+    [Parameter(ParameterSetName = 'Json')]
+    [switch]$AsJson
 )
 
 $ErrorActionPreference = 'Stop'
@@ -793,7 +803,16 @@ try {
 if ((Get-Command Show-DATBuildSummary -ErrorAction SilentlyContinue) -and
     (Get-Command ConvertTo-DATBuildSummaryResults -ErrorAction SilentlyContinue)) {
     try {
-        if ($modelResults.Count -gt 0) {
+        if ($PassThru -or $AsJson) {
+            $summaryResults = @(ConvertTo-DATBuildSummaryResults -Results $modelResults.ToArray())
+            $summary = Show-DATBuildSummary -Results $summaryResults -TotalDuration $headlessStopwatch.Elapsed -PassThru
+            $summary | Add-Member -NotePropertyName ExitCode -NotePropertyValue $buildExitCode
+            if ($AsJson) {
+                Write-Output ($summary | ConvertTo-Json -Depth 5 -Compress)
+            } else {
+                Write-Output $summary
+            }
+        } elseif ($modelResults.Count -gt 0) {
             $summaryResults = @(ConvertTo-DATBuildSummaryResults -Results $modelResults.ToArray())
             Show-DATBuildSummary -Results $summaryResults -TotalDuration $headlessStopwatch.Elapsed
         } else {
@@ -801,7 +820,11 @@ if ((Get-Command Show-DATBuildSummary -ErrorAction SilentlyContinue) -and
         }
     } catch {
         Write-Warning "[Headless] Could not render the per-model summary: $($_.Exception.Message)"
+        if (($PassThru -or $AsJson) -and $buildExitCode -eq 0) { $buildExitCode = 1 }
     }
+} elseif ($PassThru -or $AsJson) {
+    Write-Warning '[Headless] The console summary module is unavailable.'
+    if ($buildExitCode -eq 0) { $buildExitCode = 1 }
 }
 
 exit $buildExitCode

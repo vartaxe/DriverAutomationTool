@@ -340,7 +340,7 @@ function ConvertTo-DATBuildSummaryResults {
 
 function Show-DATBuildSummary {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][object[]]$Results,[Parameter(Mandatory)][TimeSpan]$TotalDuration,[switch]$PassThru,[switch]$AsJson)
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Results,[Parameter(Mandatory)][TimeSpan]$TotalDuration,[switch]$PassThru,[switch]$AsJson)
     $t=$Script:DATTheme;$inner=78
     $built=0; $skipped=0; $failed=0; $warnings=0; $other=0
     foreach ($result in $Results) {
