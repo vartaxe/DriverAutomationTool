@@ -17,16 +17,16 @@ and publish a SHA256 checksum for the ZIP itself.
 | | |
 |---|---|
 | Version | `10.5.9.0` |
-| Generated (UTC) | 2026-12-22 13:42:46 |
-| Files | 20 |
+| Generated (UTC) | 2026-12-22 22:44:17 |
+| Files | 21 |
 | Algorithm | SHA256 |
 
 ## Entry Points
 
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
-| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 26.7 | `E2C7DEFA335E6891E5D4BF82DC23BD66BDCFAE323D5AB833D6C5E632863BDAD0` |
-| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 48.5 | `249BB62B0EB8422B41AF9C8E7E593BC086C4A80CF60ACBAAD2919A1830889D77` |
+| Start-DriverAutomationTool.ps1 | `Start-DriverAutomationTool.ps1` | 27.0 | `934332E424CC120CC5C47552AF547E2A9C1487D3EE4DD611D6B1276975BB7CFD` |
+| Start-DATHeadlessBuild.ps1 | `Start-DATHeadlessBuild.ps1` | 50.6 | `6D3EA7171BC4967B167697416068BEC47F5ABA89A163504754165EB071731349` |
 
 ## Core Module
 
@@ -34,6 +34,7 @@ and publish a SHA256 checksum for the ZIP itself.
 |------|------|-----------|--------|
 | DriverAutomationToolCore.psd1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psd1` | 9.6 | `3AA6C878ACA3EBE6327FDFF84A0ED600D4D6F75BB4B0045ED3A0D093C70D7C05` |
 | DriverAutomationToolCore.psm1 | `Modules/DriverAutomationToolCore/DriverAutomationToolCore.psm1` | 2002.8 | `9B0F74ABAF6FE018D3C0EA65F4FCDD3BBE6500D224735F0ECDAB3391530886C4` |
+| DAT.ConsoleUI.psm1 | `Modules/DAT.ConsoleUI/DAT.ConsoleUI.psm1` | 16.5 | `BA03E5EC3C2F47C7AA4F94152BDB592B5B26D6ADD5CC41D107F962BC59AA3F66` |
 | Deploy-BIOSPassword-Detection.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Detection.ps1` | 1.8 | `84E55B09DA36DC923479C4284B17161D169B11621F91E79F48985DCAD36697C0` |
 | Deploy-BIOSPassword-Remediation.ps1 | `Modules/DriverAutomationToolCore/Templates/Deploy-BIOSPassword-Remediation.ps1` | 3.3 | `B52B0003365129380D71751DEA81329F1844EB307A5C55BAC8D621BCF0BFD838` |
 | Import-CMOfflinePackages.ps1 | `Modules/DriverAutomationToolCore/Templates/Import-CMOfflinePackages.ps1` | 10.1 | `0CEAEA94C1FDEA9899E1ECB59E32CC46363474DF3CB235CE2834578A8057B9DA` |
@@ -54,10 +55,10 @@ and publish a SHA256 checksum for the ZIP itself.
 | File | Path | Size (KB) | SHA256 |
 |------|------|-----------|--------|
 | Invoke-CMApplyDriverPackage.ps1 | `Scripts/Invoke-CMApplyDriverPackage.ps1` | 168.4 | `6F6208502F293884B4B2C7D210AF857B72B8B98F4A798F65B37E3F2DEB0C58D5` |
-| Invoke-CMDownloadBIOSPackage.ps1 | `Scripts/Invoke-CMDownloadBIOSPackage.ps1` | 111.1 | `206B28228206797631D201420DFD9C3BB273B05AD438FE1C6CD86291696BF7FA` |
+| Invoke-CMDownloadBIOSPackage.ps1 | `Scripts/Invoke-CMDownloadBIOSPackage.ps1` | 110.8 | `CECA9B28002BFD23443F13449688AC468F4C75A3409DFF0D6B7888F2126A3972` |
 | Invoke-DellBIOSUpdate.ps1 | `Scripts/Invoke-DellBIOSUpdate.ps1` | 20.9 | `3601FF8D76D2BEBD695C54AC533EA232B16DF9C8A6A33BC270317836F989E62B` |
 | Invoke-HPBIOSUpdate.ps1 | `Scripts/Invoke-HPBIOSUpdate.ps1` | 16.1 | `6BC4A441BDC949D0846D101DE430B4E5706ED8ADC1371751D8122E53279A8340` |
-| Invoke-LenovoBIOSUpdate.ps1 | `Scripts/Invoke-LenovoBIOSUpdate.ps1` | 17.2 | `F58CBEB46260958712F35043D5E96865B51873F927533208CA9A5770AB3506A0` |
+| Invoke-LenovoBIOSUpdate.ps1 | `Scripts/Invoke-LenovoBIOSUpdate.ps1` | 16.9 | `EC9BC31ECEA342FA0903435B79853F073F4E82416F53B1EF48E741B8035B7289` |
 | Invoke-MicrosoftBIOSUpdate.ps1 | `Scripts/Invoke-MicrosoftBIOSUpdate.ps1` | 8.0 | `75ADC861848562C7AFF0C326193EC94F29F8F7F602F3152501A9B0A0809EB053` |
 | Remove-DATStaleBIOSMarkers.ps1 | `Scripts/Remove-DATStaleBIOSMarkers.ps1` | 5.4 | `D247574816F6CE10F0936F107F45430D4A91A45F8330D1AAFF17AB80036BFC41` |
 

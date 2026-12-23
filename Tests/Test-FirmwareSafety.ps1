@@ -1,4 +1,4 @@
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSAvoidUsingConvertToSecureStringWithPlainText", "", Justification = "This standalone regression harness uses a fixed synthetic test password only to construct an in-memory PSCredential.")]
+﻿[Diagnostics.CodeAnalysis.SuppressMessageAttribute("PSAvoidUsingConvertToSecureStringWithPlainText", "", Justification = "This standalone regression harness uses a fixed synthetic test password only to construct an in-memory PSCredential.")]
 [CmdletBinding()]
 param ()
 
@@ -157,5 +157,112 @@ Assert-Equal $DellText.Contains('-replace [regex]::Escape($Password)') $true "De
 $LenovoText = Get-Content -LiteralPath (Join-Path $ScriptsRoot "Invoke-LenovoBIOSUpdate.ps1") -Raw
 Assert-Equal $LenovoText.Contains("undocumented exit code") $true "Lenovo undocumented result must not be reported as success"
 Assert-Equal $LenovoText.Contains('-replace [regex]::Escape($Password)') $true "Lenovo password masking must escape regular-expression characters"
+
+. ([scriptblock]::Create((Get-FunctionDefinition -ScriptPath $DownloaderPath -Name "Get-LenovoBIOSReleaseDate")))
+foreach ($Case in @(
+	@{ Package = [pscustomobject]@{ Description = "Models included:21HM (Release Date:20261215)" }; Expected = "20261215" },
+	@{ Package = [pscustomobject]@{ Description = "Catalog: Lenovo; Models included:21HM (Release Date: 20261215); Revision:2" }; Expected = "20261215" },
+	@{ Package = [pscustomobject]@{ PackageDescription = "Models included:21HM (Release Date:20261215)" }; Expected = "20261215" },
+	@{ Package = [pscustomobject]@{ Description = "Models included:21HM (Release Date:202612150)" }; Expected = "" },
+	@{ Package = [pscustomobject]@{ Description = "Models included:21HM" }; Expected = "" },
+	@{ Package = [pscustomobject]@{ Description = $null }; Expected = "" },
+	@{ Package = $null; Expected = "" }
+)) {
+	Assert-Equal (Get-LenovoBIOSReleaseDate -Package $Case.Package) $Case.Expected "Lenovo labeled release date with optional metadata"
+}
+
+foreach ($Name in @("Get-BIOSUpdate", "Set-BIOSPackageVariables", "ConvertTo-PackageSourceDate")) {
+	. ([scriptblock]::Create((Get-FunctionDefinition -ScriptPath $DownloaderPath -Name $Name)))
+}
+function Set-TSVariableList {
+	param ($Variables)
+	$script:SelectedPackageVariables = $Variables
+}
+function Set-NewBIOSAvailableFlag { param ($Value) }
+function Compare-BIOSVersion {
+	param ($AvailableBIOSVersion, $ComputerManufacturer)
+	Assert-Equal $script:SelectedPackageVariables.MDMBIOSPackageVersion $AvailableBIOSVersion "Selected metadata must exist before version comparison"
+	$script:ComparedVersion = $AvailableBIOSVersion
+}
+function Start-Process { throw "Firmware processes must never be launched by this harness" }
+$LatestPackage = [pscustomobject]@{
+	PackageID = "ABC00002"; Name = "BIOS Dell - Latitude 7450"; Manufacturer = "Dell"; Version = "2.0"
+	Description = "Models included:0ABC"; SourceDate = [datetime]"2026-12-15"
+}
+$OlderPackage = [pscustomobject]@{
+	PackageID = "ABC00001"; Name = "BIOS Dell - Latitude 7450"; Manufacturer = "Dell"; Version = "1.0"
+	Description = "Models included:0ABC"; SourceDate = [datetime]"2026-11-15"
+}
+foreach ($Case in @(
+	@{ Packages = @($LatestPackage) },
+	@{ Packages = @($OlderPackage, $LatestPackage) }
+)) {
+	$BIOSPackages = $Case.Packages
+	$script:SelectedPackageVariables = $null
+	$script:ComparedVersion = $null
+	Get-BIOSUpdate -InputObject ([pscustomobject]@{ Model = "Latitude 7450"; Manufacturer = "Dell"; SystemSKU = "0ABC" })
+	Assert-Equal $script:SelectedPackageVariables.MDMBIOSPackageID "ABC00002" "Single and multiple matches publish selected package ID even without an update"
+	Assert-Equal $script:SelectedPackageVariables.MDMBIOSPackageName $LatestPackage.Name "Selected package name"
+	Assert-Equal $script:ComparedVersion "2.0" "Selected package version"
+}
+
+$SelectionStart = $LenovoText.IndexOf('	$InWinPE =')
+$SelectionEnd = $LenovoText.IndexOf('	if (-not([System.String]::IsNullOrEmpty($Password)))', $SelectionStart)
+Assert-Equal ($SelectionStart -ge 0 -and $SelectionEnd -gt $SelectionStart) $true "Lenovo selection block must be available for isolated execution"
+$SelectionText = $LenovoText.Substring($SelectionStart, $SelectionEnd - $SelectionStart).
+	Replace('[Environment]::Is64BitOperatingSystem', '$script:TestIs64BitOS').
+	Replace('exit 1', "throw 'TestExit:1'")
+$Selection = [scriptblock]::Create($SelectionText)
+function Get-ChildItem {
+	[CmdletBinding()]
+	param ([string]$LiteralPath, [string]$Filter, [switch]$File, [switch]$Recurse)
+	Assert-Equal $LiteralPath "C:\DAT-Test-Lenovo" "Selection must use the mocked payload only"
+	if ($script:EnumerationFails) { throw [System.UnauthorizedAccessException]::new("Simulated inaccessible payload") }
+	foreach ($Name in $script:UtilityFiles) {
+		if ([IO.Path]::GetFileName($Name) -eq $Filter) {
+			[pscustomobject]@{ FullName = Join-Path $LiteralPath $Name }
+		}
+	}
+}
+$TSEnvironment = [pscustomobject]@{}
+$TSEnvironment | Add-Member -MemberType ScriptMethod -Name Value -Value {
+	param ($Name)
+	Assert-Equal $Name "_SMSTSinWinPE" "Selection only reads the WinPE flag"
+	return $script:TestInWinPE
+}
+$Path = "C:\DAT-Test-Lenovo"
+foreach ($Case in @(
+	@{ X64 = $true; PE = $true; Files = @("WinUPTP64.exe", "WinPEUPTP.exe", "Flash64.cmd"); Expected = "WinPEUPTP.exe" },
+	@{ X64 = $true; PE = $true; Files = @("WinPEUPTP.exe"); Expected = "WinPEUPTP.exe" },
+	@{ X64 = $true; PE = $false; Files = @("WinPEUPTP.exe", "WinUPTP64.exe", "WinUPTP.exe", "Flash64.cmd"); Expected = "WinUPTP64.exe" },
+	@{ X64 = $true; PE = $false; Files = @("WinUPTP.exe", "Flash64.cmd"); Expected = "WinUPTP.exe" },
+	@{ X64 = $true; PE = $false; Files = @("Flash.cmd", "Flash64.cmd"); Expected = "Flash64.cmd" },
+	@{ X64 = $true; PE = $false; Files = @("Flash.cmd"); Expected = "Flash.cmd" },
+	@{ X64 = $true; PE = $true; Files = @("WinUPTP.exe", "Flash64.cmd"); Expected = "Flash64.cmd" },
+	@{ X64 = $true; PE = $true; Files = @("WinUPTP.exe", "Flash.cmd"); Expected = $null },
+	@{ X64 = $false; PE = $false; Files = @("WinUPTP64.exe", "WinUPTP.exe"); Expected = "WinUPTP.exe" },
+	@{ X64 = $false; PE = $false; Files = @("Flash64.cmd", "Flash.cmd"); Expected = "Flash.cmd" },
+	@{ X64 = $true; PE = $false; Files = @("WinPEUPTP.exe"); Expected = $null },
+	@{ X64 = $true; PE = $false; Files = @("WinUPTP64.exe", "subfolder\WinUPTP64.exe"); Expected = "WinUPTP64.exe" },
+	@{ X64 = $true; PE = $false; Files = @("WinUPTP64.exe"); EnumerationFails = $true; Expected = $null },
+	@{ X64 = $true; PE = $false; Files = @(); Expected = $null }
+)) {
+	$script:TestIs64BitOS = $Case.X64
+	$script:TestInWinPE = $Case.PE
+	$script:UtilityFiles = $Case.Files
+	$script:EnumerationFails = $Case.EnumerationFails
+	$Failure = $null
+	$script:LogEntries.Clear()
+	try { . $Selection } catch { $Failure = $_.Exception.Message }
+	if ($null -eq $Case.Expected) {
+		Assert-Equal $Failure "TestExit:1" "Missing compatible Lenovo utility must fail"
+		Assert-Equal ($script:LogEntries.Severity -contains "3") $true "Missing compatible Lenovo utility must log an error"
+	} else {
+		Assert-Equal $Failure $null "Compatible Lenovo selection must succeed"
+		Assert-Equal $FlashUtility (Join-Path $Path $Case.Expected) "Lenovo utility precedence and architecture"
+		$ExpectedSwitches = if ($Case.Expected -like "*.cmd") { " /quiet /sccm /ign" } else { " /S" }
+		Assert-Equal $FlashSwitches $ExpectedSwitches "Selected Lenovo utility switches"
+	}
+}
 
 Write-Output "Firmware safety regression checks passed."

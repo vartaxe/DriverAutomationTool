@@ -45,17 +45,22 @@ adaptation before being treated as synchronized.
 - Maurice Daly is the original Driver Automation Tool author. Its existing
   [CC BY-NC 4.0 license](LICENSE) still applies; this is not a relicensing.
 - The imported MSEndpointMgr driver/BIOS scripts retain their named authors
-  (including Maurice Daly, Nickolaj Andersen, and Lauri Kurvinen) and the
-  [MSEndpointMgr MIT notice](LICENSES/MSEndpointMgr-MIT.txt).
+  (including Maurice Daly, Nickolaj Andersen, and Lauri Kurvinen), per-file
+  required notices, and the [MSEndpointMgr MIT notice](LICENSES/MSEndpointMgr-MIT.txt)
+  where applicable. The BIOS selector contains an explicit PolyForm Shield
+  1.0.0 notice; the repository-level MIT notice does not override it. See the
+  [bundled-script contract](Data/BundledScriptParity.md) for reviewed revisions.
 - Bundled wimlib and related components retain the license notices under
   `Driver Automation Tool/Tools/Wimlib`. Microsoft tooling retains its original
   distribution terms; inclusion is not a claim of ownership.
-- Active fork maintenance is consolidated in this repository. The standalone
-  ModernDriverManagement and ModernBIOSManagement forks remain archived
-  compatibility/provenance sources. Their `v1.0.0` archive baselines do not
-  represent newly validated driver/firmware products.
+- DriverAutomationTool, ModernDriverManagement, and ModernBIOSManagement are
+  independently maintained projects. Bundling reviewed deployment scripts in
+  DAT does not retire or archive the standalone forks. Fork status, baseline
+  tags, and quiet commit periods do not make a repository historical-only.
+  Baseline tags such as `v1.0.0` record provenance, not hardware certification.
 
 Offline parser and regression checks do not certify the complete legacy source,
 vendor payloads, WPF interaction, firmware flashing, Windows servicing, or live
-ConfigMgr/Intune infrastructure. The historical `HotFix/10.1.5` directory is not
-the active application or a recommended downgrade.
+ConfigMgr/Intune infrastructure. The historical `HotFix/10.1.5` directory was
+removed on 2026-12-22; its contents remain in Git history, not as a recommended
+downgrade or part of the maintained application.

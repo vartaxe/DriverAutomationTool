@@ -1,13 +1,10 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $currentCore = Join-Path $repoRoot 'Driver Automation Tool\Modules\DriverAutomationToolCore\DriverAutomationToolCore.psm1'
-$hotFixCore = Join-Path $repoRoot 'HotFix\10.1.5\Modules\DriverAutomationToolCore\DriverAutomationToolCore.psm1'
-$readme = Get-Content (Join-Path $repoRoot 'README.md') -Raw
+$readme = Get-Content -LiteralPath (Join-Path $repoRoot 'README.md') -Raw -Encoding UTF8
 $currentSupportedBIOSOEMs = @('Dell', 'HP', 'Lenovo', 'Fujitsu')
 $currentUnsupportedBIOSOEMs = @('Microsoft', 'Acer', 'Panasonic', 'ASUS')
-$hotFixSupportedBIOSOEMs = @('Dell', 'HP', 'Lenovo')
-$hotFixUnsupportedBIOSOEMs = @('Microsoft', 'Acer', 'Panasonic', 'Fujitsu', 'ASUS')
 
 function Assert-DAT {
     param ([bool]$Condition, [string]$Message)
@@ -262,7 +259,5 @@ Assert-DAT ($readme -match 'BIOS packages\s+for Acer, Panasonic, and ASUS are no
 
 Test-DATModuleBehavior -Path $currentCore -Label 'current' `
     -SupportedBIOSOEMs $currentSupportedBIOSOEMs -UnsupportedBIOSOEMs $currentUnsupportedBIOSOEMs
-Test-DATModuleBehavior -Path $hotFixCore -Label 'HotFix' `
-    -SupportedBIOSOEMs $hotFixSupportedBIOSOEMs -UnsupportedBIOSOEMs $hotFixUnsupportedBIOSOEMs
 
 Write-Host 'OEM BIOS support behavior regression harness completed successfully.'
