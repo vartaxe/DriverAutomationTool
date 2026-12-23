@@ -9049,7 +9049,8 @@ function Start-DATModelProcessing {
         [ValidateRange(1, 24)][int]$ConfigMgrReminderIntervalHours = 4,
         # Security scanning settings for this build only (Build Wizard, or a headless BuildConfig
         # Security block); anything not given uses the saved settings. See Get-DATSecuritySettings.
-        [hashtable]$SecurityOverride
+        [hashtable]$SecurityOverride,
+        [AllowEmptyCollection()][System.Collections.Generic.List[object]]$ResultCollector
     )
     if (-not $PSBoundParameters.ContainsKey('DellBiosLogoAction')) {
         $DellBiosLogoAction = (Get-ItemProperty -Path $RegPath -Name 'DellBiosLogoAction' -ErrorAction SilentlyContinue).DellBiosLogoAction
@@ -9277,7 +9278,11 @@ function Start-DATModelProcessing {
     # iteration from the same counters the failure and skip records use, so the table can never
     # disagree with the summary counts. Declared outside the try so the finally always has a
     # list to send, even when the run fails before the loop is reached.
-    $modelResults = [System.Collections.Generic.List[object]]::new()
+    if ($null -ne $ResultCollector) {
+        $modelResults = $ResultCollector
+    } else {
+        $modelResults = [System.Collections.Generic.List[object]]::new()
+    }
 
     try {
     # Reset the per-build progress counters in the registry so the completion summary reflects
