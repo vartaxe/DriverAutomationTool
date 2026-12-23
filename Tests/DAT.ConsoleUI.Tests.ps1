@@ -55,6 +55,52 @@ Describe 'DAT.ConsoleUI rendering' {
         Test-Path -LiteralPath $testLog | Should -BeTrue
         Get-Content -LiteralPath $testLog -Raw | Should -Match 'type="2"'
     }
+
+    It 'renders the same aligned settings and indicators in ANSI and legacy modes' {
+        InModuleScope DAT.ConsoleUI {
+            Mock Test-DATOEMReachability { @{} }
+            $config = @{
+                Version = '10.5.9'
+                TempStorage = $env:TEMP
+                PkgStorage = ('x' * 70)
+                ModelCount = 0
+                CleanOnExit = $false
+                TeamsEnabled = $true
+            }
+            $linesByMode = @()
+            $savedAnsi = $Script:UseAnsi
+            $savedTheme = $Script:DATTheme
+            try {
+                $escape = [char]27
+                $Script:DATTheme = @{
+                    Border="$escape[36m"; Reset="$escape[0m"; Cyan="$escape[36m"; Bold="$escape[1m"
+                    Amber="$escape[33m"; Green="$escape[32m"; Red="$escape[31m"
+                    Label="$escape[37m"; Val="$escape[37m"
+                }
+                foreach ($mode in @($true, $false)) {
+                    $Script:UseAnsi = $mode
+                    $raw = @(Show-DATStartupScreen -Config $config -Headless 6>&1)
+                    if ($mode) { ($raw -join "`n") | Should -Match "$escape\[" }
+                    else { ($raw -join "`n") | Should -Not -Match "$escape\[" }
+                    $lines = @($raw | ForEach-Object { [string]$_ -replace "$escape\[[0-9;]*m", '' })
+                    $linesByMode += ,$lines
+                    foreach ($line in $lines) {
+                        if ($line) { $line.Length | Should -Be 82 }
+                    }
+                    @($lines | Where-Object { $_ -match '^  │  [●○◌] ' }).Count | Should -Be 26
+                    ($lines -join "`n") | Should -Match '○ CleanOnExit\s+False'
+                    ($lines -join "`n") | Should -Match '● TeamsEnabled\s+True'
+                    ($lines -join "`n") | Should -Match '● ModelCount\s+0'
+                    ($lines -join "`n") | Should -Match '◌ WIMEngine\s+\(unavailable\)'
+                    ($lines -join "`n") | Should -Match ('x{50}…')
+                }
+                ($linesByMode[0] -join "`n") | Should -BeExactly ($linesByMode[1] -join "`n")
+            } finally {
+                $Script:UseAnsi = $savedAnsi
+                $Script:DATTheme = $savedTheme
+            }
+        }
+    }
     It 'returns a stable summary object and JSON' {
         $results=@(
             [pscustomobject]@{Model='Built model';Type='BIOS';Status='Built'},

@@ -16,6 +16,13 @@
     }
     function Test-DATReferenceCatalogSource { param($OEM, $Source) return $false }
     $headlessAst = [Management.Automation.Language.Parser]::ParseFile($headlessPath, [ref]$null, [ref]$null)
+    $startupNode = $headlessAst.Find({
+        param($item)
+        $item -is [Management.Automation.Language.IfStatementAst] -and
+            $item.Clauses[0].Item1.Extent.Text -like '*Get-Command Show-DATStartupScreen*'
+    }, $true)
+    if ($null -eq $startupNode) { throw 'Headless startup rendering not found' }
+    $startupRendering = [scriptblock]::Create($startupNode.Extent.Text)
     $summaryNode = $headlessAst.Find({
         param($item)
         $item -is [Management.Automation.Language.IfStatementAst] -and
@@ -95,6 +102,45 @@ AfterAll {
 }
 
 Describe 'Headless per-model outcome collection' {
+    It 'passes configuration and boolean values to the startup dashboard' {
+        $config = [pscustomobject]@{
+            Models = @([pscustomobject]@{ OEM = 'Dell' })
+            Platform = 'Configuration Manager'; ConfigMgr = [pscustomobject]@{ SiteServer = 'site01' }
+            OS = @('Windows 10', 'Windows 11'); Architecture = 'x64'; PackageType = 'Drivers'
+            CleanTempOnExit = $false; WimEngine = 'wimlib'; CompressionLevel = 'fast'
+            DellBiosLogoAction = 'Preserve'; DownloadOnlyExtractContent = $true
+            TeamsNotificationsEnabled = $false; MaintenanceWindowEnabled = $true; DisableRestart = $false
+        }
+        $packagePath = 'C:\Packages'
+        $storagePath = 'C:\Temp'
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'1.0' } }
+        Mock Show-DATStartupScreen {}
+        . $startupRendering
+        Should -Invoke Show-DATStartupScreen -Times 1 -Exactly -ParameterFilter {
+            $Headless -and $Config.SiteServer -eq 'site01' -and $Config.ModelCount -eq 1 -and
+                $Config.OS -eq 'Windows 10, Windows 11' -and
+                $Config.WIMEngine -eq 'wimlib' -and $Config.DISMCompress -eq 'fast' -and
+                $Config.DellLogoAction -eq 'Preserve' -and $Config.DownloadExtract -eq $true -and
+                $Config.CleanOnExit -eq $false -and $Config.TeamsEnabled -eq $false -and
+                $Config.MaintenanceEnabled -eq $true -and $Config.DisableRestart -eq $false
+        }
+    }
+
+    It 'does not present a non-ConfigMgr platform as a site server' {
+        $config = [pscustomobject]@{
+            Models = @([pscustomobject]@{ OEM = 'Dell' })
+            Platform = 'Download Only'; OS = 'Windows 11'; Architecture = 'x64'; PackageType = 'Drivers'
+        }
+        $packagePath = 'C:\Packages'
+        $storagePath = 'C:\Temp'
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'1.0' } }
+        Mock Show-DATStartupScreen {}
+        . $startupRendering
+        Should -Invoke Show-DATStartupScreen -Times 1 -Exactly -ParameterFilter {
+            $null -eq $Config.SiteServer -and $Config.Platform -eq 'Download Only'
+        }
+    }
+
     It 'binds an empty caller-owned collector without copying it' {
         $collector = [System.Collections.Generic.List[object]]::new()
         $same = & $bindCollector -ScriptDirectory 'C:\DAT' -RegPath 'HKLM:\DAT' `
