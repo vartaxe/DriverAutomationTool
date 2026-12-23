@@ -296,27 +296,77 @@ function Show-DATStartupScreen {
     Write-Host ''
 }
 
+function ConvertTo-DATBuildSummaryResults {
+    <#
+    .SYNOPSIS
+        Converts recorded model outcomes into console summary rows.
+    .DESCRIPTION
+        Preserves the driver and BIOS statuses reported by the build engine.
+    .PARAMETER Results
+        Per-model outcome rows from the current build.
+    .OUTPUTS
+        System.Object[]
+    .EXAMPLE
+        ConvertTo-DATBuildSummaryResults -Results $modelResults
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Results)
+
+    foreach ($result in $Results) {
+        $driver = [string]$result.DriverStatus
+        $bios = [string]$result.BIOSStatus
+        $statuses = @(@($driver, $bios) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $type = if ($driver -and $bios) { 'Drivers/BIOS' } elseif ($driver) { 'Drivers' } elseif ($bios) { 'BIOS' } else { 'Unknown' }
+        $status = if ($driver -and $bios) { "D:$driver B:$bios" } elseif ($driver) { $driver } elseif ($bios) { $bios } else { 'Not recorded' }
+        $unknown = @($statuses | Where-Object { $_ -notin @('Updated', 'Current', 'N/A', 'No update', 'Retained', 'Incomplete', 'Partial', 'Failed') })
+        $outcome = if ($statuses -contains 'Failed') { 'Failed' }
+                   elseif ($statuses -contains 'Incomplete' -or $statuses -contains 'Partial' -or -not [string]::IsNullOrWhiteSpace([string]$result.Warning)) { 'Warning' }
+                   elseif ($unknown.Count -gt 0 -or $statuses.Count -eq 0) { 'Other' }
+                   elseif ($statuses -contains 'Updated') { 'Built' }
+                   elseif ($statuses -contains 'Current' -and @($statuses | Where-Object { $_ -notin @('Current', 'N/A') }).Count -eq 0) { 'Up-to-date' }
+                   else { 'Other' }
+        [PSCustomObject]@{
+            Model = [string]$result.Model
+            OEM = [string]$result.OEM
+            Type = $type
+            Status = $status
+            Outcome = $outcome
+            DriverStatus = $driver
+            BIOSStatus = $bios
+            Warning = [string]$result.Warning
+        }
+    }
+}
+
 function Show-DATBuildSummary {
     [CmdletBinding()]
     param([Parameter(Mandatory)][object[]]$Results,[Parameter(Mandatory)][TimeSpan]$TotalDuration,[switch]$PassThru,[switch]$AsJson)
     $t=$Script:DATTheme;$inner=78
-    $built=@($Results|Where-Object{$_.Status -match 'Success|Built|Complete'}).Count
-    $skipped=@($Results|Where-Object{$_.Status -match 'Skipped|Up-to-date'}).Count
-    $failed=@($Results|Where-Object{$_.Status -match 'Failed|Error|Aborted'}).Count
-    $summary=[PSCustomObject]@{TotalModels=$Results.Count;Built=$built;Skipped=$skipped;Failed=$failed;DurationSec=[Math]::Round($TotalDuration.TotalSeconds,1);Results=@($Results)}
+    $built=0; $skipped=0; $failed=0; $warnings=0; $other=0
+    foreach ($result in $Results) {
+        $outcome = if ($result.PSObject.Properties['Outcome']) { [string]$result.Outcome } else { [string]$result.Status }
+        switch ($outcome) {
+            { $_ -in @('Success', 'Built', 'Complete', 'Completed', 'Updated') } { $built++; break }
+            { $_ -in @('Skipped', 'Up-to-date', 'Current') } { $skipped++; break }
+            { $_ -in @('Failed', 'Error', 'Aborted') } { $failed++; break }
+            { $_ -in @('Warning', 'Incomplete', 'Partial') } { $warnings++; break }
+            default { $other++ }
+        }
+    }
+    $summary=[PSCustomObject]@{TotalModels=$Results.Count;Built=$built;Skipped=$skipped;Failed=$failed;Warnings=$warnings;Other=$other;DurationSec=[Math]::Round($TotalDuration.TotalSeconds,1);Results=@($Results)}
     if($AsJson){Write-Output ($summary|ConvertTo-Json -Depth 5 -Compress);return}
     if($PassThru){Write-Output $summary;return}
     Write-Host "  $($t.Border)╭$('─'*$inner)╮$($t.Reset)"
     foreach($result in $Results){
         $model=Truncate-DATText -Value $result.Model -Width 36
         $type=Truncate-DATText -Value $result.Type -Width 12
-        $status=[string]$result.Status
+        $status=Truncate-DATText -Value $result.Status -Width ($inner - 51)
         $plain=" $($model.PadRight(36)) $($type.PadRight(12)) $status"
         $plain=$plain.PadRight($inner)
         if($Script:UseAnsi){Write-Host "  $($t.Border)│$($t.Reset)$($t.Val)$plain$($t.Reset)$($t.Border)│$($t.Reset)"}
         else{Write-Host "  │$plain│"}
     }
-    $tally=" ✔ $built Built  ○ $skipped Up-to-date  ✖ $failed Failed"
+    $tally=" ✔ $built Built  ○ $skipped Current  ✖ $failed Failed  ⚠ $warnings Warning  $other Other"
     $tally=Truncate-DATText -Value $tally -Width $inner
     $tally=$tally.PadRight($inner)
     Write-Host "  $($t.Border)├$('─'*$inner)┤$($t.Reset)"
@@ -325,5 +375,5 @@ function Show-DATBuildSummary {
 }
 
 Export-ModuleMember -Function @(
-    'Set-DATLogPath','Show-DATStartupScreen','Write-DATStep','Write-DATLog','Write-DATProgress','Show-DATBuildSummary'
+    'Set-DATLogPath','Show-DATStartupScreen','Write-DATStep','Write-DATLog','Write-DATProgress','ConvertTo-DATBuildSummaryResults','Show-DATBuildSummary'
 )

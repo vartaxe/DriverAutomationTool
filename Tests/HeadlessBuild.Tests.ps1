@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     $hadRegPath = $null -ne (Get-Variable -Name RegPath -Scope Global -ErrorAction SilentlyContinue)
     $savedRegPath = $global:RegPath
     $global:RegPath = 'HKLM:\DATHeadlessTests'
@@ -16,6 +16,14 @@ BeforeAll {
     }
     function Test-DATReferenceCatalogSource { param($OEM, $Source) return $false }
     $headlessAst = [Management.Automation.Language.Parser]::ParseFile($headlessPath, [ref]$null, [ref]$null)
+    $summaryNode = $headlessAst.Find({
+        param($item)
+        $item -is [Management.Automation.Language.IfStatementAst] -and
+            $item.Clauses[0].Item1.Extent.Text -like '*Get-Command Show-DATBuildSummary*'
+    }, $true)
+    if ($null -eq $summaryNode) { throw 'Headless summary rendering not found' }
+    $summaryRendering = [scriptblock]::Create($summaryNode.Extent.Text)
+    Import-Module (Join-Path $repoRoot 'Driver Automation Tool\Modules\DAT.ConsoleUI\DAT.ConsoleUI.psm1') -Force
     $buildTry = $headlessAst.Find({
         param($item)
         $item -is [Management.Automation.Language.TryStatementAst] -and
@@ -42,6 +50,23 @@ BeforeAll {
         param($item)
         $item -is [Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -eq 'Start-DATModelProcessing'
     }, $true)
+    $collectorNode = $processingNode.Find({
+        param($item)
+        $item -is [Management.Automation.Language.IfStatementAst] -and
+            $item.Clauses[0].Item1.Extent.Text -eq '$null -ne $ResultCollector'
+    }, $true)
+    $resultAddNode = $processingNode.Find({
+        param($item)
+        $item -is [Management.Automation.Language.InvokeMemberExpressionAst] -and
+            $item.Expression.Extent.Text -eq '$modelResults' -and $item.Member.Extent.Text -eq 'Add'
+    }, $true)
+    if ($null -eq $collectorNode -or $null -eq $resultAddNode) { throw 'Per-model result collection not found' }
+    $collectorSetup = [scriptblock]::Create($collectorNode.Extent.Text)
+    $addModelResult = [scriptblock]::Create($resultAddNode.Extent.Text)
+    $bindCollector = [scriptblock]::Create(
+        $processingNode.Body.ParamBlock.Extent.Text + "`r`n" + $collectorNode.Extent.Text +
+        "`r`n" + '[object]::ReferenceEquals($modelResults, $ResultCollector)'
+    )
     $completionNode = $processingNode.Find({
         param($item)
         $item -is [Management.Automation.Language.IfStatementAst] -and
@@ -66,6 +91,65 @@ AfterAll {
         $global:RegPath = $savedRegPath
     } else {
         Remove-Variable -Name RegPath -Scope Global -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Headless per-model outcome collection' {
+    It 'binds an empty caller-owned collector without copying it' {
+        $collector = [System.Collections.Generic.List[object]]::new()
+        $same = & $bindCollector -ScriptDirectory 'C:\DAT' -RegPath 'HKLM:\DAT' `
+            -RunningMode 'Download Only' -SelectedModels @('Example') -ResultCollector $collector
+        $same | Should -BeTrue
+    }
+
+    It 'adds the engine outcome to the caller-owned collector' {
+        $ResultCollector = [System.Collections.Generic.List[object]]::new()
+        . $collectorSetup
+        $oem = 'Dell'
+        $modelName = 'Example'
+        $os = 'Windows 11'
+        $arch = 'x64'
+        $rowDriverVersion = '1.0'
+        $catalogBIOSVersion = '2.0'
+        $drvStatus = 'Updated'
+        $biosStatus = 'Failed'
+        $modelWarning = ''
+        . $addModelResult
+        $ResultCollector.Count | Should -Be 1
+        $ResultCollector[0].DriverStatus | Should -Be 'Updated'
+        $ResultCollector[0].BIOSStatus | Should -Be 'Failed'
+    }
+
+    It 'retains a private result list when no collector is supplied' {
+        $ResultCollector = $null
+        . $collectorSetup
+        ($modelResults -is [System.Collections.Generic.List[object]]) | Should -BeTrue
+        $modelResults.Count | Should -Be 0
+    }
+
+    It 'renders the current collector results rather than the overall build status' {
+        $modelResults = [System.Collections.Generic.List[object]]::new()
+        $modelResults.Add([pscustomobject]@{
+            OEM='Dell'; Model='Example'; DriverStatus='Updated'; BIOSStatus='Failed'; Warning=''
+        })
+        $headlessStopwatch = [Diagnostics.Stopwatch]::StartNew()
+        $buildExitCode = 0
+        Mock Show-DATBuildSummary {}
+        . $summaryRendering
+        Should -Invoke Show-DATBuildSummary -Times 1 -Exactly -ParameterFilter {
+            $Results.Count -eq 1 -and $Results[0].Outcome -eq 'Failed' -and
+                $Results[0].DriverStatus -eq 'Updated' -and $Results[0].BIOSStatus -eq 'Failed'
+        }
+    }
+
+    It 'does not invent outcomes when no model completed' {
+        $modelResults = [System.Collections.Generic.List[object]]::new()
+        $headlessStopwatch = [Diagnostics.Stopwatch]::StartNew()
+        Mock Show-DATBuildSummary {}
+        Mock Write-Host {}
+        . $summaryRendering
+        Should -Invoke Show-DATBuildSummary -Times 0 -Exactly
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like '*No per-model outcomes were recorded*' }
     }
 }
 

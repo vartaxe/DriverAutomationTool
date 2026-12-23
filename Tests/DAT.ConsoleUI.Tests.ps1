@@ -69,4 +69,46 @@ Describe 'DAT.ConsoleUI rendering' {
         $parsed=$json|ConvertFrom-Json
         $parsed.TotalModels | Should -Be 3
     }
+
+    It 'classifies recorded driver and BIOS outcomes without inventing success' -ForEach @(
+        @{ Driver = 'Updated'; BIOS = 'Failed'; Warning = ''; Expected = 'Failed' }
+        @{ Driver = 'Current'; BIOS = 'N/A'; Warning = ''; Expected = 'Up-to-date' }
+        @{ Driver = 'Partial'; BIOS = 'Current'; Warning = ''; Expected = 'Warning' }
+        @{ Driver = 'Updated'; BIOS = ''; Warning = 'Approval pending'; Expected = 'Warning' }
+        @{ Driver = 'Retained'; BIOS = ''; Warning = ''; Expected = 'Other' }
+        @{ Driver = ''; BIOS = 'No update'; Warning = ''; Expected = 'Other' }
+        @{ Driver = 'Updated'; BIOS = 'Unknown'; Warning = ''; Expected = 'Other' }
+        @{ Driver = ''; BIOS = ''; Warning = ''; Expected = 'Other' }
+    ) {
+        $rows = @(ConvertTo-DATBuildSummaryResults -Results @(
+            [pscustomobject]@{ OEM = 'Dell'; Model = 'Example'; DriverStatus = $Driver; BIOSStatus = $BIOS; Warning = $Warning }
+        ))
+        $rows.Count | Should -Be 1
+        $rows[0].Outcome | Should -Be $Expected
+        $rows[0].DriverStatus | Should -Be $Driver
+        $rows[0].BIOSStatus | Should -Be $BIOS
+    }
+
+    It 'counts mixed, warning and unclassified outcomes separately' {
+        $rows = @(ConvertTo-DATBuildSummaryResults -Results @(
+            [pscustomobject]@{ OEM='Dell'; Model='Mixed'; DriverStatus='Updated'; BIOSStatus='Failed'; Warning='' }
+            [pscustomobject]@{ OEM='HP'; Model='Warning'; DriverStatus='Incomplete'; BIOSStatus=''; Warning='' }
+            [pscustomobject]@{ OEM='Dell'; Model='Retained'; DriverStatus='Retained'; BIOSStatus=''; Warning='' }
+        ))
+        $summary = Show-DATBuildSummary -Results $rows -TotalDuration ([TimeSpan]::Zero) -PassThru
+        $summary.Built | Should -Be 0
+        $summary.Failed | Should -Be 1
+        $summary.Warnings | Should -Be 1
+        $summary.Other | Should -Be 1
+        ($summary | ConvertTo-Json -Depth 5 | ConvertFrom-Json).Results[0].BIOSStatus | Should -Be 'Failed'
+    }
+
+    It 'truncates a long status to fit the summary frame' {
+        $lines = @(Show-DATBuildSummary -Results @(
+            [pscustomobject]@{ Model='Example'; Type='Drivers'; Status=('x' * 100) }
+        ) -TotalDuration ([TimeSpan]::Zero) 6>&1)
+        foreach ($line in $lines) {
+            (Remove-AnsiCodes ([string]$line)).Length | Should -Be 82
+        }
+    }
 }

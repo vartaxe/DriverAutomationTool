@@ -4,6 +4,8 @@
 .DESCRIPTION
     Loads a BuildConfig.json file, imports the DriverAutomationToolCore module,
     and processes all configured models without launching the UI.
+    The final console summary shows only per-model outcomes recorded during this run;
+    models not reached by an interrupted build are not assigned a result.
 .PARAMETER ConfigPath
     Path to a BuildConfig.json file. Defaults to Settings\BuildConfig.json in the data directory
     (%ProgramData%\Driver Automation Tool). A copy left in the program folder's
@@ -231,6 +233,7 @@ if ($config.Platform -in @('Configuration Manager', 'Intune') -and @($headlessMo
 }
 
 # Build splat for Start-DATModelProcessing (matches function signature)
+$modelResults = [System.Collections.Generic.List[object]]::new()
 $processingParams = @{
     ScriptDirectory = $scriptRoot
     RegPath         = $global:RegPath
@@ -240,6 +243,7 @@ $processingParams = @{
     PackagePath     = $packagePath
     StoragePath     = $storagePath
     DellBiosLogoAction = $config.DellBiosLogoAction
+    ResultCollector  = $modelResults
 }
 if ($config.DisableToast) { $processingParams['DisableToast'] = $true }
 if ($config.DisableRestart) { $processingParams['DisableRestart'] = $true }
@@ -786,25 +790,18 @@ try {
     }
 }
 
-if (Get-Command Show-DATBuildSummary -ErrorAction SilentlyContinue) {
-    $summaryStatus = if ($buildExitCode -eq 0) {
-        $finalState = $null
-        try { $finalState = (Get-ItemProperty -Path $global:RegPath -ErrorAction Stop).RunningState } catch { }
-        if ($finalState -eq 'CompletedNoMatch') { 'Skipped' } else { 'Built' }
-    } else {
-        'Failed'
-    }
-    $summaryResults = @(
-        foreach ($summaryModel in @($config.Models)) {
-            [PSCustomObject]@{
-                Model = [string]$(if ($summaryModel.Model) { $summaryModel.Model } else { $summaryModel.Name })
-                OEM = [string]$summaryModel.OEM
-                Type = [string]$config.PackageType
-                Status = $summaryStatus
-            }
+if ((Get-Command Show-DATBuildSummary -ErrorAction SilentlyContinue) -and
+    (Get-Command ConvertTo-DATBuildSummaryResults -ErrorAction SilentlyContinue)) {
+    try {
+        if ($modelResults.Count -gt 0) {
+            $summaryResults = @(ConvertTo-DATBuildSummaryResults -Results $modelResults.ToArray())
+            Show-DATBuildSummary -Results $summaryResults -TotalDuration $headlessStopwatch.Elapsed
+        } else {
+            Write-Host '[Headless] No per-model outcomes were recorded for this build.'
         }
-    )
-    Show-DATBuildSummary -Results $summaryResults -TotalDuration $headlessStopwatch.Elapsed
+    } catch {
+        Write-Warning "[Headless] Could not render the per-model summary: $($_.Exception.Message)"
+    }
 }
 
 exit $buildExitCode
