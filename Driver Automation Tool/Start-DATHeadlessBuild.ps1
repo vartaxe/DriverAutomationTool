@@ -1,9 +1,11 @@
-<#
+﻿<#
 .SYNOPSIS
     Headless CLI runner for Driver Automation Tool scheduled/unattended builds.
 .DESCRIPTION
     Loads a BuildConfig.json file, imports the DriverAutomationToolCore module,
     and processes all configured models without launching the UI.
+    The final console summary shows only per-model outcomes recorded during this run;
+    models not reached by an interrupted build are not assigned a result.
 .PARAMETER ConfigPath
     Path to a BuildConfig.json file. Defaults to Settings\BuildConfig.json in the data directory
     (%ProgramData%\Driver Automation Tool). A copy left in the program folder's
@@ -29,6 +31,12 @@ if (-not (Test-Path $modulePath)) {
 }
 Import-Module $modulePath -Force
 $datPaths = Get-DATApplicationPath -ProgramDirectory $scriptRoot -DataDirectory $global:DataDirectory
+
+$consoleModulePath = Join-Path $scriptRoot 'Modules\DAT.ConsoleUI\DAT.ConsoleUI.psm1'
+if (Test-Path -LiteralPath $consoleModulePath) {
+    Import-Module $consoleModulePath -Force -ErrorAction Stop
+}
+$headlessStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Default config path
 if ([string]::IsNullOrEmpty($ConfigPath)) {
@@ -76,6 +84,28 @@ function Send-DATHeadlessPreflightFailure {
 # Resolve paths (use config overrides if specified, otherwise default to the data directory)
 $packagePath  = if ($config.PackagePath) { $config.PackagePath } else { $datPaths.PackagesDirectory }
 $storagePath  = if ($config.TempPath)    { $config.TempPath }    else { $datPaths.TempDirectory }
+
+if (Get-Command Show-DATStartupScreen -ErrorAction SilentlyContinue) {
+    $headlessOEMs = @($config.Models | ForEach-Object { $_.OEM } | Where-Object { $_ } | Sort-Object -Unique)
+    $headlessSiteServer = if ($config.Platform -eq 'Configuration Manager' -and $config.ConfigMgr) {
+        [string]$config.ConfigMgr.SiteServer
+    } else {
+        [string]$config.Platform
+    }
+    Show-DATStartupScreen -Headless -Config @{
+        Version = (Get-Module -Name DriverAutomationToolCore).Version.ToString()
+        RegistryPath = $global:RegPath
+        SiteServer = $headlessSiteServer
+        TempStorage = $storagePath
+        PkgStorage = $packagePath
+        SelectedOEMs = ($headlessOEMs -join ', ')
+        OS = [string]$config.OS
+        Architecture = [string]$config.Architecture
+        Platform = [string]$config.Platform
+        PackageType = [string]$config.PackageType
+        CleanOnExit = [string]$config.CleanTempOnExit
+    }
+}
 
 # Ensure paths exist
 foreach ($dir in @($packagePath, $storagePath)) {
@@ -203,6 +233,7 @@ if ($config.Platform -in @('Configuration Manager', 'Intune') -and @($headlessMo
 }
 
 # Build splat for Start-DATModelProcessing (matches function signature)
+$modelResults = [System.Collections.Generic.List[object]]::new()
 $processingParams = @{
     ScriptDirectory = $scriptRoot
     RegPath         = $global:RegPath
@@ -212,6 +243,7 @@ $processingParams = @{
     PackagePath     = $packagePath
     StoragePath     = $storagePath
     DellBiosLogoAction = $config.DellBiosLogoAction
+    ResultCollector  = $modelResults
 }
 if ($config.DisableToast) { $processingParams['DisableToast'] = $true }
 if ($config.DisableRestart) { $processingParams['DisableRestart'] = $true }
@@ -755,6 +787,20 @@ try {
         }
     } catch {
         Write-Host "[Headless] Warning: Could not clean up scheduled task: $($_.Exception.Message)"
+    }
+}
+
+if ((Get-Command Show-DATBuildSummary -ErrorAction SilentlyContinue) -and
+    (Get-Command ConvertTo-DATBuildSummaryResults -ErrorAction SilentlyContinue)) {
+    try {
+        if ($modelResults.Count -gt 0) {
+            $summaryResults = @(ConvertTo-DATBuildSummaryResults -Results $modelResults.ToArray())
+            Show-DATBuildSummary -Results $summaryResults -TotalDuration $headlessStopwatch.Elapsed
+        } else {
+            Write-Host '[Headless] No per-model outcomes were recorded for this build.'
+        }
+    } catch {
+        Write-Warning "[Headless] Could not render the per-model summary: $($_.Exception.Message)"
     }
 }
 

@@ -84,7 +84,7 @@
 	Author:      Nickolaj Andersen / Maurice Daly
     Contact:     @NickolajA / @MoDaly_IT
     Created:     2020-10-30
-    Updated:     2026-10-01
+    Updated:     2026-12-22
 
     Required Notice: Copyright (c) Nickolaj Andersen and Maurice Daly. All rights reserved.
     License:     PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0)
@@ -124,6 +124,9 @@
 					 - Added ConfigMgr hierarchy scoping through -SiteCode or the MDMSiteCode task-sequence variable.
 					 - Preserved DAT's scoped certificate-pin compatibility while retaining the standalone firmware-safety fixes.
 	3.1.1 - (2026-10-16) - Applied hierarchy scoping to XML package entries as well as AdminService results.
+	3.1.2 - (2026-12-22) - Integrated reviewed ModernBIOSManagement changes:
+					 - Publish selected-package metadata for single matches, including already-current BIOS packages.
+					 - Extract Lenovo release dates by their label rather than a fixed colon position.
 
 #>
 [CmdletBinding(DefaultParameterSetName = "BareMetal")]
@@ -1701,12 +1704,6 @@ public class DATPinnedCertificateValidation
 	}
 
 	function Get-LenovoBIOSReleaseDate {
-		# Lenovo BIOS packages encode the release date in the package description, in the form
-		# "...:...:yyyyMMdd)". The original code called .Split(":")[2].TrimEnd(")") directly on the
-		# description, which threw "You cannot call a method on a null-valued expression" whenever the
-		# property was missing (notably the multiple-match branch, which read the non-existent
-		# PackageDescription property instead of Description) or the description was not in the expected
-		# shape. Return an empty string instead so the caller can degrade gracefully.
 		param (
 			[parameter(Mandatory = $false, HelpMessage = "Lenovo BIOS package object to extract the release date from.")]
 			$Package
@@ -1728,13 +1725,12 @@ public class DATPinnedCertificateValidation
 			return [string]::Empty
 		}
 
-		$DescriptionParts = $DescriptionValue -split ":"
-		if ($DescriptionParts.Count -lt 3) {
-			Write-CMLogEntry -Value "Unable to determine the Lenovo BIOS release date from package description: $($DescriptionValue)" -Severity 2
-			return [string]::Empty
+		if ($DescriptionValue -match 'Release Date:\s*(\d{8})(?!\d)') {
+			return $Matches[1]
 		}
 
-		return ($DescriptionParts[2]).TrimEnd(")").Trim()
+		Write-CMLogEntry -Value "Unable to determine the Lenovo BIOS release date from package description: $($DescriptionValue)" -Severity 2
+		return [string]::Empty
 	}
 
 	function ConvertTo-BIOSVersionObject {
@@ -1904,6 +1900,7 @@ public class DATPinnedCertificateValidation
 						# Determine the most current package from list
 						if ($PackageList.Count -eq 1) {
 							Write-CMLogEntry -Value "BIOS package list contains a single match, attempting to set task sequence variable" -Severity 1
+							Set-BIOSPackageVariables -Package $PackageList[0]
 
 							# Check if BIOS package is newer than currently installed
 							if ($ComputerManufacturer -match "Dell") {
@@ -2041,7 +2038,7 @@ public class DATPinnedCertificateValidation
 	}
 
 	Write-CMLogEntry -Value "[ApplyBIOSPackage]: Apply BIOS Package process initiated" -Severity 1
-	Write-CMLogEntry -Value " - Script version: 3.0.9" -Severity 1
+	Write-CMLogEntry -Value " - Script version: 3.1.2" -Severity 1
 	if ($PSCmdLet.ParameterSetName -like "Debug") {
 		Write-CMLogEntry -Value " - Apply BIOS package process initiated in debug mode" -Severity 1
 	}
