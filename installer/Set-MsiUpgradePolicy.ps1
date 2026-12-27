@@ -57,7 +57,7 @@ try {
         $cost.Count -ne 1 -or $cost[0][1] -ne '1000' -or
         $feature.Count -ne 1 -or $feature[0][0] -ne 'Complete' -or
         @($tables | Where-Object { $_[0] -in @('Signature', 'AppSearch', 'DrLocator', 'CompLocator', 'CreateFolder', 'InstallUISequence') }).Count -ne 0 -or
-        @($sequence | Where-Object { $_[1] -in @('1050', '1051', '1052', '1501') }).Count -ne 0) {
+        @($sequence | Where-Object { $_[1] -in @('98', '99', '1051', '1052', '1501') }).Count -ne 0) {
         throw 'Unexpected MSI transaction sequence; refusing to modify the package.'
     }
 
@@ -81,7 +81,6 @@ try {
         throw 'Unexpected MSI version guard; refusing to modify the package.'
     }
 
-    Invoke-MsiQuery -Sql 'CREATE TABLE `Signature` (`Signature` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL, `MinVersion` CHAR(20), `MaxVersion` CHAR(20), `MinSize` LONG, `MaxSize` LONG, `MinDate` LONG, `MaxDate` LONG, `Languages` CHAR(255) PRIMARY KEY `Signature`)'
     Invoke-MsiQuery -Sql 'CREATE TABLE `AppSearch` (`Property` CHAR(72) NOT NULL, `Signature_` CHAR(72) NOT NULL PRIMARY KEY `Property`, `Signature_`)'
     Invoke-MsiQuery -Sql 'CREATE TABLE `DrLocator` (`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), `Path` CHAR(255), `Depth` SHORT PRIMARY KEY `Signature_`, `Parent`, `Path`)'
     Invoke-MsiQuery -Sql 'CREATE TABLE `CompLocator` (`Signature_` CHAR(72) NOT NULL, `ComponentId` CHAR(38) NOT NULL, `Type` SHORT PRIMARY KEY `Signature_`)'
@@ -93,11 +92,14 @@ try {
     Invoke-MsiQuery -Sql "INSERT INTO ``AppSearch`` (``Property``, ``Signature_``) VALUES ('DATPREVIOUSINSTALL', 'DAT_PreviousDirectory')"
     Invoke-MsiQuery -Sql "INSERT INTO ``DrLocator`` (``Signature_``, ``Path``, ``Depth``) VALUES ('DAT_TargetDirectory', '[INSTALLDIR]', 0)"
     Invoke-MsiQuery -Sql "INSERT INTO ``CompLocator`` (``Signature_``, ``ComponentId``, ``Type``) VALUES ('DAT_PreviousDirectory', '{1C70B1AD-155D-4871-BA72-5CBBBA81DF5B}', 0)"
+    Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectMissingProgramFiles', 19, 'The 64-bit Program Files directory is unavailable.')"
+    Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('DAT_DefaultInstallDirectory', 51, 'INSTALLDIR', '[ProgramFiles64Folder]Driver Automation Tool')"
     Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectOccupiedDirectory', 19, 'The installation directory already exists and is not owned by the related MSI installation. Choose an empty location or remove the unmanaged installation first.')"
     Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectRelocation', 19, 'The existing MSI installation is in a different directory. Specify its installation directory to upgrade.')"
-    Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1050 WHERE ``Action`` = 'AppSearch'"
+    Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectMissingProgramFiles', 'NOT INSTALLDIR AND NOT ProgramFiles64Folder', 98)"
+    Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_DefaultInstallDirectory', 'NOT INSTALLDIR', 99)"
     Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectOccupiedDirectory', 'DATEXISTINGTARGET AND NOT Installed AND NOT (UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)', 1051)"
-    Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectRelocation', 'NOT Installed AND UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND NOT (INSTALLDIR ~= DATPREVIOUSINSTALL)', 1052)"
+    Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectRelocation', 'NOT Installed AND UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND NOT (DATEXISTINGTARGET AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)', 1052)"
     Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1501 WHERE ``Action`` = 'RemoveExistingProducts'"
     # Attributes is part of the Upgrade table's primary key and must be replaced, not updated.
     Invoke-MsiQuery -Sql "DELETE FROM ``Upgrade`` WHERE ``ActionProperty`` = 'NEWERPRODUCTFOUND'"

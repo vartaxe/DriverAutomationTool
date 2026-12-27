@@ -82,7 +82,7 @@ try {
         $target[0] -ne '[INSTALLDIR]' -or $target[1] -ne '0' -or
         $guard[0] -ne 'DATEXISTINGTARGET AND NOT Installed AND NOT (UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)' -or
         $guard[1] -ne '1051' -or
-        $relocation[0] -ne 'NOT Installed AND UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND NOT (INSTALLDIR ~= DATPREVIOUSINSTALL)' -or
+        $relocation[0] -ne 'NOT Installed AND UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND NOT (DATEXISTINGTARGET AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)' -or
         $relocation[1] -ne '1052') {
         throw 'MSI installation directory guard is incorrect.'
     }
