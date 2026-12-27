@@ -14,6 +14,12 @@ experience, nor MSI upgrades. Before relying on a release, test those scenarios
 on a disposable Windows system, including upgrades between prereleases with the
 same numeric version and from a prerelease to the corresponding stable version.
 
+Release tags must point to a commit reachable from `main`. The workflow pins
+and SHA-256 verifies Master Packager Dev 2.4.0 before building. Push, tag, and
+manual builds require `VT_API_KEY`; any malicious or suspicious VirusTotal
+finding blocks the release. The unsigned MSI artifact is uploaded only after
+the successful validation steps.
+
 Installer-related pull requests build an unsigned MSI on GitHub-hosted Windows
 runners. They do not invoke VirusTotal or SignPath or publish a release. The
 uploaded unsigned artifact is untrusted PR output and is not a release.
