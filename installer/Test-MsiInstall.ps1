@@ -28,6 +28,7 @@ $sourcePackage = Join-Path $sourceDirectory 'DriverAutomationTool.msi'
 $unavailablePackage = Join-Path $sourceDirectory 'DriverAutomationTool.unavailable'
 $failurePackage = Join-Path $sourceDirectory 'DriverAutomationTool-failure.msi'
 $customGuardPath = Join-Path $env:RUNNER_TEMP 'dat-msi-occupied-target'
+$otherInstallPath = Join-Path $env:RUNNER_TEMP 'dat-msi-other-install'
 $shortcuts = @(
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Driver Automation Tool.lnk'),
     (Join-Path $env:PUBLIC 'Desktop\Driver Automation Tool.lnk')
@@ -38,7 +39,7 @@ $shortcutDefinitions = foreach ($location in @('%PROGRAMDATA%\Microsoft\Windows\
     if ($matches.Count -ne 1) { throw "Expected one package shortcut definition for $location." }
     $matches[0]
 }
-foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath) + $shortcuts) {
+foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath, $otherInstallPath) + $shortcuts) {
     if (Test-Path -LiteralPath $path) {
         throw "Refusing to overwrite an existing installation directory or test resource: $path"
     }
@@ -132,6 +133,29 @@ function Test-OccupiedInstallDirectory {
 Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'empty'
 Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'populated' -WithFile
 Test-OccupiedInstallDirectory -Directory $customGuardPath -Name 'custom' -WithFile -CustomPath
+
+try {
+    $otherInstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/i', ('"{0}"' -f $upgradePackages[0].FullName), '/qn', '/norestart',
+            ('INSTALLDIR="{0}"' -f $otherInstallPath), '/l*v',
+            ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-other-install.log'))) -Wait -PassThru
+    if ($otherInstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5) {
+        throw 'The related MSI fixture could not be installed at the alternate location.'
+    }
+    Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'other-product-location' -WithFile
+    if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5) {
+        throw 'The unmanaged target test changed the related MSI at the alternate location.'
+    }
+} finally {
+    if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
+        $otherUninstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+            -ArgumentList @('/x', $upgradeProductCode, '/qn', '/norestart', '/l*v',
+                ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-other-uninstall.log'))) -Wait -PassThru
+        if ($otherUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
+            throw 'The alternate-location MSI fixture could not be removed.'
+        }
+    }
+}
 
 New-Item -Path $sourceDirectory -ItemType Directory | Out-Null
 Copy-Item -LiteralPath $packages[0].FullName -Destination $sourcePackage
@@ -319,7 +343,7 @@ try {
     $downgrade = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList @('/i', ('"{0}"' -f $upgradePackages[0].FullName), '/qn', '/norestart', '/l*v', ('"{0}"' -f $downgradeLog)) -Wait -PassThru
     if ($downgrade.ExitCode -ne 1603 -or
-        (Get-Content -LiteralPath $downgradeLog -Raw) -notmatch 'A higher version is already installed\.' -or
+        (Get-Content -LiteralPath $downgradeLog -Raw) -notmatch 'The same or a newer version is already installed\.' -or
         (Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1 -or
         (Get-MsiProductState -ProductCode $currentProductCode) -ne 5 -or
         (Get-FileHash -LiteralPath $launcherPath -Algorithm SHA256).Hash -ne $currentLauncherHash) {
