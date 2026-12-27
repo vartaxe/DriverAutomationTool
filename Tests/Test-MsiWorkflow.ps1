@@ -24,11 +24,15 @@ Assert-Contains $workflow "REF_TYPE: `${{ github.event_name == 'pull_request' &&
     'PR merge ref is treated as a branch'
 Assert-Contains $workflow 'persist-credentials: false' 'checkout does not persist credentials'
 Assert-Contains $workflow 'runs-on: windows-2022' 'MSI build uses the supported Windows Server 2022 image'
-Assert-Contains $workflow 'https://www.masterpackager.com/api/latest-version/mpdev' 'installer metadata uses the official endpoint'
-Assert-Contains $workflow '$releases = Invoke-RestMethod' 'vendor JSON array is enumerated without nesting'
+Assert-Contains $workflow 'mpdev_self_contained_x64_2.4.0.msi' 'installer uses a pinned Master Packager Dev release'
+Assert-Contains $workflow '82dfdc333a67aa1a4a91744d5a154244880f63d5df63d246efd20b1fdf7b2377' 'installer uses a pinned approved SHA-256'
 Assert-Contains $workflow 'cdn.masterpackager.com' 'installer download is restricted to the official CDN'
 Assert-Contains $workflow 'Get-FileHash -LiteralPath $installerPath -Algorithm SHA256' 'installer download is SHA-256 verified'
 Assert-Contains $workflow 'System32\msiexec.exe' 'verified MSI is installed with Windows Installer'
+Assert-Contains $workflow 'Verify release tag is in main' 'tag releases require ancestry in main'
+Assert-Contains $workflow 'git merge-base --is-ancestor $env:GITHUB_SHA origin/main' 'tag target is checked against main'
+Assert-Contains $workflow 'VT_API_KEY is required' 'VirusTotal key is required for release builds'
+Assert-Contains $workflow '$stats.malicious -gt 0 -or $stats.suspicious -gt 0' 'malicious or suspicious VirusTotal detections block release'
 
 $smokeStep = @'
       - name: Smoke test MSI install and uninstall
