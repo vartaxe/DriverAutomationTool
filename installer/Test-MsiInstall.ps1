@@ -170,6 +170,15 @@ try {
     if ($customArp.InstallLocation.TrimEnd('\') -ine $otherInstallPath.TrimEnd('\')) {
         throw 'The custom-location MSI has an incorrect ARP InstallLocation.'
     }
+    $customRepair = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/fa', $currentProductCode, '/qn', '/norestart', '/l*v',
+            ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-custom-repair.log'))) -Wait -PassThru
+    if ($customRepair.ExitCode -ne 0 -or
+        (Get-MsiProductState -ProductCode $currentProductCode) -ne 5 -or
+        -not (Test-Path -LiteralPath (Join-Path $otherInstallPath 'Start-DriverAutomationTool.ps1') -PathType Leaf) -or
+        (Test-Path -LiteralPath $installDirectory)) {
+        throw 'The custom-location MSI repair changed the installation location.'
+    }
 } finally {
     foreach ($product in @($currentProductCode, $upgradeProductCode)) {
         if ((Get-MsiProductState -ProductCode $product) -ne -1) {
@@ -179,6 +188,9 @@ try {
             if ($otherUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $product) -ne -1) {
                 throw 'The alternate-location MSI fixture could not be removed.'
             }
+        }
+        if (Test-Path -LiteralPath (Join-Path $otherInstallPath 'Start-DriverAutomationTool.ps1') -PathType Leaf) {
+            throw 'The alternate-location MSI launcher remains after uninstall.'
         }
     }
 }
