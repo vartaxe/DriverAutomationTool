@@ -185,6 +185,19 @@ jobs:
         shell: powershell
         run: .\installer\Test-MsiInstall.ps1
 
+      - name: Probe WiX ICE validation
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'wix-validation-tools'
+          dotnet tool install wix --version 5.0.2 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { throw "WiX tool installation failed with $LASTEXITCODE." }
+          $package = @(Get-ChildItem -LiteralPath output -Filter '*.msi' -File)
+          if ($package.Count -ne 1) { throw 'Expected one MSI to validate.' }
+          & (Join-Path $tools 'wix.exe') msi validate $package[0].FullName --nologo
+          if ($LASTEXITCODE -ne 0) { throw "WiX MSI validation exited $LASTEXITCODE." }
+
       - name: Upload MSI smoke test logs on failure
         if: ${{ failure() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
