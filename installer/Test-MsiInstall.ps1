@@ -27,6 +27,7 @@ $sourceDirectory = Join-Path $env:RUNNER_TEMP 'dat-msi-test-source'
 $sourcePackage = Join-Path $sourceDirectory 'DriverAutomationTool.msi'
 $unavailablePackage = Join-Path $sourceDirectory 'DriverAutomationTool.unavailable'
 $failurePackage = Join-Path $sourceDirectory 'DriverAutomationTool-failure.msi'
+$customGuardPath = Join-Path $env:RUNNER_TEMP 'dat-msi-occupied-target'
 $shortcuts = @(
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Driver Automation Tool.lnk'),
     (Join-Path $env:PUBLIC 'Desktop\Driver Automation Tool.lnk')
@@ -37,7 +38,7 @@ $shortcutDefinitions = foreach ($location in @('%PROGRAMDATA%\Microsoft\Windows\
     if ($matches.Count -ne 1) { throw "Expected one package shortcut definition for $location." }
     $matches[0]
 }
-foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory) + $shortcuts) {
+foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath) + $shortcuts) {
     if (Test-Path -LiteralPath $path) {
         throw "Refusing to overwrite an existing installation directory or test resource: $path"
     }
@@ -97,6 +98,40 @@ if ((Get-MsiProductState -ProductCode $currentProductCode) -ne -1 -or
     (Get-MsiProductState -ProductCode $sameProductCode) -ne -1) {
     throw 'Refusing to modify an existing MSI product.'
 }
+
+function Test-OccupiedInstallDirectory {
+    param ([string]$Directory, [string]$Name, [switch]$WithFile, [switch]$CustomPath)
+
+    $marker = Join-Path $Directory 'unmanaged-file.txt'
+    $log = Join-Path $env:RUNNER_TEMP "dat-msi-occupied-$Name.log"
+    New-Item -Path $Directory -ItemType Directory -ErrorAction Stop | Out-Null
+    try {
+        if ($WithFile) { [IO.File]::WriteAllText($marker, 'Do not remove') }
+        $arguments = @('/i', ('"{0}"' -f $packages[0].FullName), '/qn', '/norestart', '/l*v', ('"{0}"' -f $log))
+        if ($CustomPath) { $arguments += ('INSTALLDIR="{0}"' -f $Directory) }
+        $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+            -ArgumentList $arguments -Wait -PassThru
+        $files = @(Get-ChildItem -LiteralPath $Directory -Force)
+        if ($process.ExitCode -ne 1603 -or
+            (Get-Content -LiteralPath $log -Raw) -notmatch 'The installation directory already exists and is not owned' -or
+            (Get-MsiProductState -ProductCode $currentProductCode) -ne -1 -or
+            ($WithFile -and ($files.Count -ne 1 -or -not (Test-Path -LiteralPath $marker) -or
+                [IO.File]::ReadAllText($marker) -ne 'Do not remove')) -or
+            (-not $WithFile -and $files.Count -ne 0)) {
+            throw "An unmanaged $Name directory was not safely rejected."
+        }
+    } finally {
+        if (Test-Path -LiteralPath $marker -PathType Leaf) { Remove-Item -LiteralPath $marker -Force }
+        if ((Test-Path -LiteralPath $Directory -PathType Container) -and
+            @(Get-ChildItem -LiteralPath $Directory -Force).Count -eq 0) {
+            Remove-Item -LiteralPath $Directory -Force
+        }
+    }
+}
+
+Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'empty'
+Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'populated' -WithFile
+Test-OccupiedInstallDirectory -Directory $customGuardPath -Name 'custom' -WithFile -CustomPath
 
 New-Item -Path $sourceDirectory -ItemType Directory | Out-Null
 Copy-Item -LiteralPath $packages[0].FullName -Destination $sourcePackage

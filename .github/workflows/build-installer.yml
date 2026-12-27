@@ -139,6 +139,9 @@ jobs:
             $fixture | ConvertTo-Json -Depth 20 | Out-File -LiteralPath $fixturePath -Encoding utf8
             mpdev build $fixturePath --working-dir $env:GITHUB_WORKSPACE
             if ($LASTEXITCODE -ne 0) { throw "mpdev upgrade fixture build failed with exit code $LASTEXITCODE" }
+            $older = @(Get-ChildItem -LiteralPath output-upgrade -Filter '*.msi' -File)
+            if ($older.Count -ne 1) { throw "Expected one upgrade fixture; found $($older.Count)." }
+            .\installer\Set-MsiUpgradePolicy.ps1 -MsiPath $older[0].FullName
             $fixture.version = $msiVersion
             $fixture.outputDirectory = 'output-same-version'
             $fixture | ConvertTo-Json -Depth 20 | Out-File -LiteralPath $fixturePath -Encoding utf8

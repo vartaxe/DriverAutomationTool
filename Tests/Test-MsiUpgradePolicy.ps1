@@ -66,6 +66,22 @@ try {
         (Get-MsiPackageCode -Path $copy) -eq $originalPackage) {
         throw 'MSI upgrade sequence or package identity is incorrect.'
     }
+    $componentQuery = "SELECT ``ComponentId``, ``Directory_``, ``Attributes`` FROM ``Component`` WHERE ``Component`` = 'DAT_InstallDirectory'"
+    $guardQuery = "SELECT ``Condition``, ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'DAT_RejectOccupiedDirectory'"
+    $locatorQuery = "SELECT ``ComponentId``, ``Type`` FROM ``CompLocator`` WHERE ``Signature_`` = 'DAT_PreviousDirectory'"
+    $targetQuery = "SELECT ``Path``, ``Depth`` FROM ``DrLocator`` WHERE ``Signature_`` = 'DAT_TargetDirectory'"
+    $component = @(Get-MsiValues -Path $copy -Sql $componentQuery -Columns 3)
+    $guard = @(Get-MsiValues -Path $copy -Sql $guardQuery -Columns 2)
+    $locator = @(Get-MsiValues -Path $copy -Sql $locatorQuery -Columns 2)
+    $target = @(Get-MsiValues -Path $copy -Sql $targetQuery -Columns 2)
+    if ($component[0] -ne '{1C70B1AD-155D-4871-BA72-5CBBBA81DF5B}' -or
+        $component[1] -ne 'INSTALLDIR' -or $component[2] -ne '256' -or
+        $locator[0] -ne $component[0] -or $locator[1] -ne '0' -or
+        $target[0] -ne '[INSTALLDIR]' -or $target[1] -ne '0' -or
+        $guard[0] -ne 'DATEXISTINGTARGET AND NOT Installed AND NOT (UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)' -or
+        $guard[1] -ne '1051') {
+        throw 'MSI installation directory guard is incorrect.'
+    }
     $hash = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
     $rejected = $false
     try {
