@@ -159,6 +159,15 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $setup = Join-Path $env:RUNNER_TEMP 'winsdksetup.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2382321' -OutFile $setup -TimeoutSec 120 -UseBasicParsing
+          $signature = Get-AuthenticodeSignature -LiteralPath $setup
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+            throw 'Windows SDK installer signature is not valid or not from Microsoft.'
+          }
+          $install = Start-Process -FilePath $setup -ArgumentList @('/features', 'OptionId.MSIInstallTools', '/quiet', '/norestart') -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Windows SDK installer exited $($install.ExitCode)." }
           $root = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
           if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'Windows SDK bin directory not found.' }
           $validators = @(Get-ChildItem -LiteralPath $root -Filter 'msival2.exe' -File -Recurse)
