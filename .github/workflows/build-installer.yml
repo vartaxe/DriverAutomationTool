@@ -170,8 +170,22 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Windows SDK installer exited $($install.ExitCode)." }
           $root = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
           if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'Windows SDK bin directory not found.' }
-          $validators = @(Get-ChildItem -LiteralPath $root -Filter 'msival2.exe' -File -Recurse)
-          $cubes = @(Get-ChildItem -LiteralPath $root -Filter 'darice.cub' -File -Recurse)
+          $toolPackages = @(Get-ChildItem -LiteralPath $root -Filter 'Orca*.msi' -File -Recurse)
+          Write-Host "Found Orca installers: $($toolPackages.Count)"
+          if ($toolPackages.Count -gt 0) {
+            $toolPackage = $toolPackages | Sort-Object FullName -Descending | Select-Object -First 1
+            $packageSignature = Get-AuthenticodeSignature -LiteralPath $toolPackage.FullName
+            if ($packageSignature.Status -ne 'Valid' -or $packageSignature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+              throw 'Orca installer signature is not valid or not from Microsoft.'
+            }
+            $toolInstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+              -ArgumentList @('/i', ('"{0}"' -f $toolPackage.FullName), '/qn', '/norestart') -Wait -PassThru
+            if ($toolInstall.ExitCode -ne 0) { throw "Orca installer exited $($toolInstall.ExitCode)." }
+          }
+          $roots = @($root, (Join-Path ${env:ProgramFiles(x86)} 'Orca'))
+          $roots = @($roots | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+          $validators = @(Get-ChildItem -LiteralPath $roots -Filter 'msival2.exe' -File -Recurse)
+          $cubes = @(Get-ChildItem -LiteralPath $roots -Filter 'darice.cub' -File -Recurse)
           if ($validators.Count -eq 0 -or $cubes.Count -eq 0) {
             throw "SDK MSI validation components not found: validators=$($validators.Count), cubes=$($cubes.Count)."
           }
