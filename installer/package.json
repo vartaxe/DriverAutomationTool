@@ -59,7 +59,7 @@
       "setProperty": [
         {
           "propertyName": "ARPINSTALLLOCATION",
-          "propertyValue": "[ProgramFiles64Folder]Driver Automation Tool",
+          "propertyValue": "[INSTALLDIR]",
           "sequence": "1100"
         }
       ]

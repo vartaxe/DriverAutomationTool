@@ -7,14 +7,17 @@ $copy = Join-Path $directory 'test.msi'
 $installer = New-Object -ComObject WindowsInstaller.Installer
 
 function Get-MsiValues {
-    param ([string]$Path, [string]$Sql, [int]$Columns)
+    param ([string]$Path, [string]$Sql, [int]$Columns, [switch]$AllowNoRows)
     $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
     try {
         $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($Sql))
         try {
             [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
             $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-            if ($null -eq $record) { throw "Expected MSI row not found: $Sql" }
+            if ($null -eq $record) {
+                if ($AllowNoRows.IsPresent) { return }
+                throw "Expected MSI row not found: $Sql"
+            }
             try {
                 for ($index = 1; $index -le $Columns; $index++) {
                     $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @($index))
@@ -51,6 +54,8 @@ try {
     $upgradeQuery = "SELECT ``UpgradeCode``, ``VersionMin``, ``VersionMax``, ``Language``, ``Attributes``, ``Remove``, ``ActionProperty`` FROM ``Upgrade`` WHERE ``ActionProperty`` = 'NEWERPRODUCTFOUND'"
     $productQuery = "SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductCode'"
     $sequenceQuery = "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'RemoveExistingProducts'"
+    $appSearchQuery = "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'AppSearch'"
+    $uiAppSearchQuery = "SELECT ``Action`` FROM ``InstallUISequence`` WHERE ``Action`` = 'AppSearch'"
     $originalUpgrade = @(Get-MsiValues -Path $copy -Sql $upgradeQuery -Columns 7)
     $originalProduct = @(Get-MsiValues -Path $copy -Sql $productQuery -Columns 1)
     $originalPackage = Get-MsiPackageCode -Path $copy
@@ -62,9 +67,11 @@ try {
         if ($updatedUpgrade[$index] -ne $expected) { throw "Unexpected Upgrade table value at field $index." }
     }
     if ((Get-MsiValues -Path $copy -Sql $sequenceQuery -Columns 1) -ne '1501' -or
+        (Get-MsiValues -Path $copy -Sql $appSearchQuery -Columns 1) -ne '1050' -or
+        @(Get-MsiValues -Path $copy -Sql $uiAppSearchQuery -Columns 1 -AllowNoRows).Count -ne 0 -or
         (Get-MsiValues -Path $copy -Sql $productQuery -Columns 1) -ne $originalProduct[0] -or
         (Get-MsiPackageCode -Path $copy) -eq $originalPackage) {
-        throw 'MSI upgrade sequence or package identity is incorrect.'
+        throw 'MSI upgrade sequence, UI search placement, or package identity is incorrect.'
     }
     $componentQuery = "SELECT ``ComponentId``, ``Directory_``, ``Attributes`` FROM ``Component`` WHERE ``Component`` = 'DAT_InstallDirectory'"
     $guardQuery = "SELECT ``Condition``, ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'DAT_RejectOccupiedDirectory'"

@@ -29,6 +29,7 @@ $unavailablePackage = Join-Path $sourceDirectory 'DriverAutomationTool.unavailab
 $failurePackage = Join-Path $sourceDirectory 'DriverAutomationTool-failure.msi'
 $customGuardPath = Join-Path $env:RUNNER_TEMP 'dat-msi-occupied-target'
 $otherInstallPath = Join-Path $env:RUNNER_TEMP 'dat-msi-other-install'
+$similarInstallPath = $otherInstallPath + ' 2'
 $shortcuts = @(
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Driver Automation Tool.lnk'),
     (Join-Path $env:PUBLIC 'Desktop\Driver Automation Tool.lnk')
@@ -39,7 +40,7 @@ $shortcutDefinitions = foreach ($location in @('%PROGRAMDATA%\Microsoft\Windows\
     if ($matches.Count -ne 1) { throw "Expected one package shortcut definition for $location." }
     $matches[0]
 }
-foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath, $otherInstallPath) + $shortcuts) {
+foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath, $otherInstallPath, $similarInstallPath) + $shortcuts) {
     if (Test-Path -LiteralPath $path) {
         throw "Refusing to overwrite an existing installation directory or test resource: $path"
     }
@@ -143,16 +144,28 @@ try {
         throw 'The related MSI fixture could not be installed at the alternate location.'
     }
     Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'other-product-location' -WithFile
+    Test-OccupiedInstallDirectory -Directory $similarInstallPath -Name 'similar-product-location' -WithFile -CustomPath
     if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5) {
         throw 'The unmanaged target test changed the related MSI at the alternate location.'
     }
 } finally {
-    if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
-        $otherUninstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
-            -ArgumentList @('/x', $upgradeProductCode, '/qn', '/norestart', '/l*v',
-                ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-other-uninstall.log'))) -Wait -PassThru
-        if ($otherUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
-            throw 'The alternate-location MSI fixture could not be removed.'
+    try {
+        if ((Get-MsiProductState -ProductCode $currentProductCode) -ne -1) {
+            $unexpectedUninstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+                -ArgumentList @('/x', $currentProductCode, '/qn', '/norestart', '/l*v',
+                    ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-unexpected-uninstall.log'))) -Wait -PassThru
+            if ($unexpectedUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $currentProductCode) -ne -1) {
+                throw 'The unexpectedly installed MSI could not be removed.'
+            }
+        }
+    } finally {
+        if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
+            $otherUninstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+                -ArgumentList @('/x', $upgradeProductCode, '/qn', '/norestart', '/l*v',
+                    ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-other-uninstall.log'))) -Wait -PassThru
+            if ($otherUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
+                throw 'The alternate-location MSI fixture could not be removed.'
+            }
         }
     }
 }

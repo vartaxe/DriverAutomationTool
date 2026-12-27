@@ -90,6 +90,10 @@ try {
     Invoke-MsiQuery -Sql "INSERT INTO ``CompLocator`` (``Signature_``, ``ComponentId``, ``Type``) VALUES ('DAT_PreviousDirectory', '{1C70B1AD-155D-4871-BA72-5CBBBA81DF5B}', 0)"
     Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectOccupiedDirectory', 19, 'The installation directory already exists and is not owned by the related MSI installation. Choose an empty location or remove the unmanaged installation first.')"
     Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1050 WHERE ``Action`` = 'AppSearch'"
+    if (@($tables | Where-Object { $_[0] -eq 'InstallUISequence' }).Count -gt 0) {
+        Invoke-MsiQuery -Sql "DELETE FROM ``InstallUISequence`` WHERE ``Action`` = 'AppSearch'"
+    }
+    # MSI ~= is case-insensitive equality, not a substring comparison.
     Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectOccupiedDirectory', 'DATEXISTINGTARGET AND NOT Installed AND NOT (UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)', 1051)"
     Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1501 WHERE ``Action`` = 'RemoveExistingProducts'"
     # Attributes is part of the Upgrade table's primary key and must be replaced, not updated.
