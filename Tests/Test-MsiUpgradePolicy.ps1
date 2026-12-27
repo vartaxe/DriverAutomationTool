@@ -68,10 +68,12 @@ try {
     }
     $componentQuery = "SELECT ``ComponentId``, ``Directory_``, ``Attributes`` FROM ``Component`` WHERE ``Component`` = 'DAT_InstallDirectory'"
     $guardQuery = "SELECT ``Condition``, ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'DAT_RejectOccupiedDirectory'"
+    $relocationQuery = "SELECT ``Condition``, ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'DAT_RejectRelocation'"
     $locatorQuery = "SELECT ``ComponentId``, ``Type`` FROM ``CompLocator`` WHERE ``Signature_`` = 'DAT_PreviousDirectory'"
     $targetQuery = "SELECT ``Path``, ``Depth`` FROM ``DrLocator`` WHERE ``Signature_`` = 'DAT_TargetDirectory'"
     $component = @(Get-MsiValues -Path $copy -Sql $componentQuery -Columns 3)
     $guard = @(Get-MsiValues -Path $copy -Sql $guardQuery -Columns 2)
+    $relocation = @(Get-MsiValues -Path $copy -Sql $relocationQuery -Columns 2)
     $locator = @(Get-MsiValues -Path $copy -Sql $locatorQuery -Columns 2)
     $target = @(Get-MsiValues -Path $copy -Sql $targetQuery -Columns 2)
     if ($component[0] -ne '{1C70B1AD-155D-4871-BA72-5CBBBA81DF5B}' -or
@@ -79,7 +81,9 @@ try {
         $locator[0] -ne $component[0] -or $locator[1] -ne '0' -or
         $target[0] -ne '[INSTALLDIR]' -or $target[1] -ne '0' -or
         $guard[0] -ne 'DATEXISTINGTARGET AND NOT Installed AND NOT (UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)' -or
-        $guard[1] -ne '1051') {
+        $guard[1] -ne '1051' -or
+        $relocation[0] -ne 'NOT Installed AND UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND NOT (INSTALLDIR ~= DATPREVIOUSINSTALL)' -or
+        $relocation[1] -ne '1052') {
         throw 'MSI installation directory guard is incorrect.'
     }
     $hash = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash

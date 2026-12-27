@@ -87,6 +87,8 @@ version check compares the source version, not MSI release availability.
 The installer rejects an existing target directory unless it belongs to a
 related MSI installation at that same location. It does not migrate standalone
 copies: move or remove an unmanaged installation before installing the MSI.
+For an installation made with a custom `INSTALLDIR`, specify that same
+directory when upgrading; an upgrade to a different directory is rejected.
 The upstream API configuration contains authentication material and is not
 bundled; on a fresh machine without a cached configuration, API-dependent
 features may be unavailable when the configuration cannot be downloaded.

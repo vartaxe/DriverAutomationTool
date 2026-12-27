@@ -146,13 +146,39 @@ try {
     if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5) {
         throw 'The unmanaged target test changed the related MSI at the alternate location.'
     }
+    $relocationLog = Join-Path $env:RUNNER_TEMP 'dat-msi-relocation.log'
+    $relocation = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/i', ('"{0}"' -f $packages[0].FullName), '/qn', '/norestart',
+            '/l*v', ('"{0}"' -f $relocationLog)) -Wait -PassThru
+    if ($relocation.ExitCode -ne 1603 -or
+        (Get-Content -LiteralPath $relocationLog -Raw) -notmatch 'existing MSI installation is in a different directory' -or
+        (Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5 -or
+        (Get-MsiProductState -ProductCode $currentProductCode) -ne -1) {
+        throw 'An unintended upgrade relocation was not safely rejected.'
+    }
+    $customUpgrade = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/i', ('"{0}"' -f $packages[0].FullName), '/qn', '/norestart',
+            ('INSTALLDIR="{0}"' -f $otherInstallPath), '/l*v',
+            ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-custom-upgrade.log'))) -Wait -PassThru
+    if ($customUpgrade.ExitCode -ne 0 -or
+        (Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1 -or
+        (Get-MsiProductState -ProductCode $currentProductCode) -ne 5 -or
+        -not (Test-Path -LiteralPath (Join-Path $otherInstallPath 'Start-DriverAutomationTool.ps1') -PathType Leaf)) {
+        throw 'The custom-location MSI upgrade failed.'
+    }
+    $customArp = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$currentProductCode"
+    if ($customArp.InstallLocation.TrimEnd('\') -ine $otherInstallPath.TrimEnd('\')) {
+        throw 'The custom-location MSI has an incorrect ARP InstallLocation.'
+    }
 } finally {
-    if ((Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
-        $otherUninstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
-            -ArgumentList @('/x', $upgradeProductCode, '/qn', '/norestart', '/l*v',
-                ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-other-uninstall.log'))) -Wait -PassThru
-        if ($otherUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $upgradeProductCode) -ne -1) {
-            throw 'The alternate-location MSI fixture could not be removed.'
+    foreach ($product in @($currentProductCode, $upgradeProductCode)) {
+        if ((Get-MsiProductState -ProductCode $product) -ne -1) {
+            $otherUninstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+                -ArgumentList @('/x', $product, '/qn', '/norestart', '/l*v',
+                    ('"{0}"' -f (Join-Path $env:RUNNER_TEMP "dat-msi-other-uninstall-$product.log"))) -Wait -PassThru
+            if ($otherUninstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $product) -ne -1) {
+                throw 'The alternate-location MSI fixture could not be removed.'
+            }
         }
     }
 }

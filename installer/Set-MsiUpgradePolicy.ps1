@@ -56,23 +56,28 @@ try {
         $appSearch.Count -ne 1 -or $appSearch[0][1] -ne '100' -or
         $cost.Count -ne 1 -or $cost[0][1] -ne '1000' -or
         $feature.Count -ne 1 -or $feature[0][0] -ne 'Complete' -or
-        @($tables | Where-Object { $_[0] -in @('Signature', 'AppSearch', 'DrLocator', 'CompLocator', 'CreateFolder') }).Count -ne 0 -or
-        @($sequence | Where-Object { $_[1] -in @('1050', '1051', '1501') }).Count -ne 0) {
+        @($tables | Where-Object { $_[0] -in @('Signature', 'AppSearch', 'DrLocator', 'CompLocator', 'CreateFolder', 'InstallUISequence') }).Count -ne 0 -or
+        @($sequence | Where-Object { $_[1] -in @('1050', '1051', '1052', '1501') }).Count -ne 0) {
         throw 'Unexpected MSI transaction sequence; refusing to modify the package.'
     }
 
     $upgrade = @(Invoke-MsiQuery -Columns 7 -Sql "SELECT ``ActionProperty``, ``Attributes``, ``UpgradeCode``, ``VersionMin``, ``VersionMax``, ``Language``, ``Remove`` FROM ``Upgrade`` WHERE ``ActionProperty`` = 'NEWERPRODUCTFOUND'")
+    $olderUpgrade = @(Invoke-MsiQuery -Columns 4 -Sql "SELECT ``UpgradeCode``, ``VersionMin``, ``VersionMax``, ``Attributes`` FROM ``Upgrade`` WHERE ``ActionProperty`` = 'UPGRADEPROPERTY'")
+    $installDirectory = @(Invoke-MsiQuery -Columns 1 -Sql "SELECT ``Directory`` FROM ``Directory`` WHERE ``Directory`` = 'INSTALLDIR'")
     $version = @(Invoke-MsiQuery -Columns 1 -Sql "SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
     $code = @(Invoke-MsiQuery -Columns 1 -Sql "SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'UpgradeCode'")
     $action = @(Invoke-MsiQuery -Columns 2 -Sql "SELECT ``Action``, ``Type`` FROM ``CustomAction`` WHERE ``Action`` = 'CA_NEWERPRODUCTFOUND'")
     $guard = @(Invoke-MsiQuery -Columns 2 -Sql "SELECT ``Condition``, ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'CA_NEWERPRODUCTFOUND'")
     $secure = @(Invoke-MsiQuery -Columns 1 -Sql "SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'SecureCustomProperties'")
-    if ($upgrade.Count -ne 1 -or $upgrade[0][1] -ne '2' -or
+    if ($upgrade.Count -ne 1 -or $upgrade[0][1] -ne '2' -or $olderUpgrade.Count -ne 1 -or
         $version.Count -ne 1 -or $code.Count -ne 1 -or
+        $installDirectory.Count -ne 1 -or $olderUpgrade[0][0] -ne $code[0][0] -or
+        $olderUpgrade[0][1] -ne '' -or $olderUpgrade[0][2] -ne $version[0][0] -or $olderUpgrade[0][3] -ne '0' -or
         $upgrade[0][2] -ne $code[0][0] -or $upgrade[0][3] -ne $version[0][0] -or $upgrade[0][4] -ne '' -or
         $action.Count -ne 1 -or $action[0][1] -ne '19' -or
         $guard.Count -ne 1 -or $guard[0][0] -ne 'NEWERPRODUCTFOUND' -or $guard[0][1] -ne '301' -or
-        $secure.Count -ne 1 -or $secure[0][0].Split(';') -notcontains 'NEWERPRODUCTFOUND') {
+        $secure.Count -ne 1 -or $secure[0][0].Split(';') -notcontains 'NEWERPRODUCTFOUND' -or
+        $secure[0][0].Split(';') -notcontains 'UPGRADEPROPERTY') {
         throw 'Unexpected MSI version guard; refusing to modify the package.'
     }
 
@@ -89,8 +94,10 @@ try {
     Invoke-MsiQuery -Sql "INSERT INTO ``DrLocator`` (``Signature_``, ``Path``, ``Depth``) VALUES ('DAT_TargetDirectory', '[INSTALLDIR]', 0)"
     Invoke-MsiQuery -Sql "INSERT INTO ``CompLocator`` (``Signature_``, ``ComponentId``, ``Type``) VALUES ('DAT_PreviousDirectory', '{1C70B1AD-155D-4871-BA72-5CBBBA81DF5B}', 0)"
     Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectOccupiedDirectory', 19, 'The installation directory already exists and is not owned by the related MSI installation. Choose an empty location or remove the unmanaged installation first.')"
+    Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectRelocation', 19, 'The existing MSI installation is in a different directory. Specify its installation directory to upgrade.')"
     Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1050 WHERE ``Action`` = 'AppSearch'"
     Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectOccupiedDirectory', 'DATEXISTINGTARGET AND NOT Installed AND NOT (UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND DATEXISTINGTARGET ~= DATPREVIOUSINSTALL)', 1051)"
+    Invoke-MsiQuery -Sql "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('DAT_RejectRelocation', 'NOT Installed AND UPGRADEPROPERTY AND DATPREVIOUSINSTALL AND NOT (INSTALLDIR ~= DATPREVIOUSINSTALL)', 1052)"
     Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1501 WHERE ``Action`` = 'RemoveExistingProducts'"
     # Attributes is part of the Upgrade table's primary key and must be replaced, not updated.
     Invoke-MsiQuery -Sql "DELETE FROM ``Upgrade`` WHERE ``ActionProperty`` = 'NEWERPRODUCTFOUND'"

@@ -24,7 +24,7 @@ $actions = $package.msi.customActions
 if (@($actions.PSObject.Properties.Name).Count -ne 1 -or
     @($actions.setProperty).Count -ne 1 -or
     $actions.setProperty[0].propertyName -ne 'ARPINSTALLLOCATION' -or
-    $actions.setProperty[0].propertyValue -ne '[ProgramFiles64Folder]Driver Automation Tool' -or
+    $actions.setProperty[0].propertyValue -ne '[INSTALLDIR]' -or
     $actions.setProperty[0].sequence -ne '1100') {
     throw 'FAILED: unexpected MSI custom action'
 }
