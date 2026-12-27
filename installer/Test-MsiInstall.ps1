@@ -189,9 +189,9 @@ try {
                 throw 'The alternate-location MSI fixture could not be removed.'
             }
         }
-        if (Test-Path -LiteralPath (Join-Path $otherInstallPath 'Start-DriverAutomationTool.ps1') -PathType Leaf) {
-            throw 'The alternate-location MSI launcher remains after uninstall.'
-        }
+    }
+    if (Test-Path -LiteralPath (Join-Path $otherInstallPath 'Start-DriverAutomationTool.ps1') -PathType Leaf) {
+        throw 'The alternate-location MSI launcher remains after uninstall.'
     }
 }
 
@@ -515,6 +515,7 @@ try {
             }
         } else {
             $replacementIndex = -1
+            $replacementSource = ''
             $removalIndex = -1
             for ($index = 0; $index + 1 -lt $pending.Count; $index += 2) {
                 $source = [string]$pending[$index] -replace '^(?:\*1)?!?\\\?\?\\', ''
@@ -525,12 +526,15 @@ try {
                 if ($source -ieq $launcherPath -and [string]::IsNullOrEmpty($destination)) {
                     $removalIndex = $index
                 }
-                if ($destination -ieq $launcherPath -and (Test-Path -LiteralPath $source -PathType Leaf) -and
-                    (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -eq $currentLauncherHash) {
+                if ($destination -ieq $launcherPath) {
                     $replacementIndex = $index
+                    $replacementSource = $source
                 }
             }
-            if ($replacementIndex -lt 0 -or $replacementIndex -lt $removalIndex) {
+            if ($replacementIndex -lt 0 -or $replacementIndex -lt $removalIndex -or
+                [string]::IsNullOrEmpty($replacementSource) -or
+                -not (Test-Path -LiteralPath $replacementSource -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $replacementSource -Algorithm SHA256).Hash -ne $currentLauncherHash) {
                 throw "No final pending replacement containing the current launcher was found among $($pending.Count) registry entries."
             }
         }

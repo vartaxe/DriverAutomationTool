@@ -142,6 +142,121 @@ foreach ($required in @(
 }
 Write-Host 'PASS: MSI smoke test is PR-only and has preflight and cleanup guards'
 
+$tokens = $null
+$parseErrors = $null
+$smokeAst = [System.Management.Automation.Language.Parser]::ParseInput($smoke, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -gt 0) { throw 'FAILED: MSI smoke test has PowerShell parse errors' }
+$pendingCheck = $smokeAst.Find({
+    param ($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+        $null -ne $node.ElseClause -and
+        $node.ElseClause.Extent.Text.Contains('$replacementIndex = -1')
+}, $true)
+if ($null -eq $pendingCheck) { throw 'FAILED: pending launcher replacement check not found' }
+$pendingCheckCode = $pendingCheck.ElseClause.Extent.Text
+$pendingCheckCode = $pendingCheckCode.Substring(1, $pendingCheckCode.Length - 2)
+
+function Test-PendingLauncherReplacement {
+    param ([string[]]$Pending, [switch]$ExpectSuccess)
+
+    $launcherPath = 'C:\fixture\launcher.ps1'
+    $currentLauncherHash = 'current'
+    function Test-Path {
+        param ($LiteralPath, $PathType)
+        return $LiteralPath -ne 'C:\fixture\missing.ps1'
+    }
+    function Get-FileHash {
+        param ($LiteralPath, $Algorithm)
+        $hash = if ($LiteralPath -eq 'C:\fixture\valid.ps1') { 'current' } else { 'stale' }
+        return [pscustomobject]@{ Hash = $hash }
+    }
+
+    $failed = $false
+    try {
+        Invoke-Expression $pendingCheckCode
+    } catch {
+        if ($_.Exception.Message -notlike 'No final pending replacement containing the current launcher*') { throw }
+        $failed = $true
+    }
+    if ($failed -eq $ExpectSuccess.IsPresent) {
+        throw "FAILED: unexpected pending replacement result for $($Pending -join ', ')"
+    }
+}
+
+$launcher = 'C:\fixture\launcher.ps1'
+$valid = 'C:\fixture\valid.ps1'
+$stale = 'C:\fixture\stale.ps1'
+$missing = 'C:\fixture\missing.ps1'
+Test-PendingLauncherReplacement -Pending @($launcher, '', $valid, $launcher) -ExpectSuccess
+Test-PendingLauncherReplacement -Pending @($valid, $launcher, $stale, $launcher)
+Test-PendingLauncherReplacement -Pending @($valid, $launcher, $missing, $launcher)
+Test-PendingLauncherReplacement -Pending @($valid, $launcher, $launcher, '')
+Test-PendingLauncherReplacement -Pending @($stale, $launcher, $valid, $launcher) -ExpectSuccess
+Write-Host 'PASS: final pending launcher replacement and removal ordering'
+
+$cleanup = $smokeAst.Find({
+    param ($node)
+    $node -is [System.Management.Automation.Language.TryStatementAst] -and
+        $null -ne $node.Finally -and
+        $node.Finally.Extent.Text.Contains('The alternate-location MSI launcher remains after uninstall.')
+}, $true)
+if ($null -eq $cleanup) { throw 'FAILED: alternate-location cleanup not found' }
+$cleanupCode = $cleanup.Finally.Extent.Text
+$cleanupCode = $cleanupCode.Substring(1, $cleanupCode.Length - 2)
+
+function Test-AlternateLocationCleanup {
+    param ([switch]$CurrentInstalled, [switch]$LauncherRemains)
+
+    $currentProductCode = 'current'
+    $upgradeProductCode = 'older'
+    $otherInstallPath = $env:TEMP
+    $installed = @{ current = $CurrentInstalled.IsPresent; older = $true }
+    $events = [System.Collections.Generic.List[string]]::new()
+    function Get-MsiProductState {
+        param ($ProductCode)
+        $events.Add("state:$ProductCode")
+        if ($installed[$ProductCode]) { return 5 }
+        return -1
+    }
+    function Start-Process {
+        param ($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru)
+        $events.Add("uninstall:$($ArgumentList[1])")
+        $installed[$ArgumentList[1]] = $false
+        return [pscustomobject]@{ ExitCode = 0 }
+    }
+    function Test-Path {
+        param ($LiteralPath, $PathType)
+        $events.Add('launcher')
+        return $LauncherRemains.IsPresent -or $installed.current -or $installed.older
+    }
+
+    $previousRunnerTemp = $env:RUNNER_TEMP
+    try {
+        $env:RUNNER_TEMP = $env:TEMP
+        $failed = $false
+        try {
+            Invoke-Expression $cleanupCode
+        } catch {
+            if ($_.Exception.Message -ne 'The alternate-location MSI launcher remains after uninstall.') { throw }
+            $failed = $true
+        }
+        if ($failed -ne $LauncherRemains.IsPresent -or $installed.older -or $installed.current -or
+            $events.IndexOf('state:current') -lt 0 -or $events.IndexOf('uninstall:older') -lt 0 -or
+            $events.IndexOf('launcher') -le $events.IndexOf('uninstall:older') -or
+            $events[$events.Count - 1] -ne 'launcher' -or
+            ($CurrentInstalled -and $events.IndexOf('uninstall:current') -lt 0)) {
+            throw "FAILED: alternate-location cleanup ordering: $($events -join ', ')"
+        }
+    } finally {
+        $env:RUNNER_TEMP = $previousRunnerTemp
+    }
+}
+
+Test-AlternateLocationCleanup
+Test-AlternateLocationCleanup -CurrentInstalled
+Test-AlternateLocationCleanup -LauncherRemains
+Write-Host 'PASS: alternate-location launcher is checked after both products are processed'
+
 $eventGuard = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
 $release = [regex]::Match($workflow, '(?ms)^  release:\r?\n(?<body>.*)$')
 if (-not $release.Success) {
