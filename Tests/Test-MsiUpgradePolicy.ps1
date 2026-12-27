@@ -86,6 +86,13 @@ try {
         $relocation[1] -ne '1052') {
         throw 'MSI installation directory guard is incorrect.'
     }
+    foreach ($column in @('Signature', 'FileName', 'MinVersion', 'MaxVersion', 'MinSize', 'MaxSize', 'MinDate', 'MaxDate', 'Languages')) {
+        $validationQuery = "SELECT ``Nullable`` FROM ``_Validation`` WHERE ``Table`` = 'Signature' AND ``Column`` = '$column'"
+        $validation = @(Get-MsiValues -Path $copy -Sql $validationQuery -Columns 1)
+        if ($validation[0] -ne $(if ($column -in @('Signature', 'FileName')) { 'N' } else { 'Y' })) {
+            throw "MSI Signature validation metadata is incorrect for $column."
+        }
+    }
     $hash = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
     $rejected = $false
     try {

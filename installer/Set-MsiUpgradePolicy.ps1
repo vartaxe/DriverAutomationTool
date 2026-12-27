@@ -81,6 +81,24 @@ try {
         throw 'Unexpected MSI version guard; refusing to modify the package.'
     }
 
+    Invoke-MsiQuery -Sql 'CREATE TABLE `Signature` (`Signature` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL, `MinVersion` CHAR(20), `MaxVersion` CHAR(20), `MinSize` LONG, `MaxSize` LONG, `MinDate` LONG, `MaxDate` LONG, `Languages` CHAR(255) PRIMARY KEY `Signature`)'
+    foreach ($column in @(
+        @('Signature', 'N', 'Identifier'),
+        @('FileName', 'N', 'Text'),
+        @('MinVersion', 'Y', 'Text'),
+        @('MaxVersion', 'Y', 'Text'),
+        @('MinSize', 'Y', ''),
+        @('MaxSize', 'Y', ''),
+        @('MinDate', 'Y', ''),
+        @('MaxDate', 'Y', ''),
+        @('Languages', 'Y', 'Language')
+    )) {
+        if ($column[2]) {
+            Invoke-MsiQuery -Sql "INSERT INTO ``_Validation`` (``Table``, ``Column``, ``Nullable``, ``Category``) VALUES ('Signature', '$($column[0])', '$($column[1])', '$($column[2])')"
+        } else {
+            Invoke-MsiQuery -Sql "INSERT INTO ``_Validation`` (``Table``, ``Column``, ``Nullable``, ``MinValue``, ``MaxValue``) VALUES ('Signature', '$($column[0])', '$($column[1])', 0, 2147483647)"
+        }
+    }
     Invoke-MsiQuery -Sql 'CREATE TABLE `AppSearch` (`Property` CHAR(72) NOT NULL, `Signature_` CHAR(72) NOT NULL PRIMARY KEY `Property`, `Signature_`)'
     Invoke-MsiQuery -Sql 'CREATE TABLE `DrLocator` (`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), `Path` CHAR(255), `Depth` SHORT PRIMARY KEY `Signature_`, `Parent`, `Path`)'
     Invoke-MsiQuery -Sql 'CREATE TABLE `CompLocator` (`Signature_` CHAR(72) NOT NULL, `ComponentId` CHAR(38) NOT NULL, `Type` SHORT PRIMARY KEY `Signature_`)'
