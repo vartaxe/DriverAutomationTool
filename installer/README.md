@@ -82,9 +82,11 @@ a per-user installation would not remove that requirement. The MSI marks the
 installation as MSI-managed, disabling the standalone in-place updater and
 directing administrators to the releases page for approved MSI updates. Its
 version check compares the source version, not MSI release availability.
-The installer rejects an existing target directory unless it belongs to a
-related MSI installation at that same location. It does not migrate standalone
-copies: move or remove an unmanaged installation before installing the MSI.
+The installer rejects any target directory that already exists, even when it is
+empty, unless it belongs to a related MSI installation at that same location.
+Choose a path that does not exist yet, or move or remove an unmanaged
+installation before installing the MSI. The installer does not migrate
+standalone copies.
 The upstream API configuration contains authentication material and is not
 bundled; on a fresh machine without a cached configuration, API-dependent
 features may be unavailable when the configuration cannot be downloaded.

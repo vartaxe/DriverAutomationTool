@@ -115,7 +115,7 @@ function Test-OccupiedInstallDirectory {
             -ArgumentList $arguments -Wait -PassThru
         $files = @(Get-ChildItem -LiteralPath $Directory -Force)
         if ($process.ExitCode -ne 1603 -or
-            (Get-Content -LiteralPath $log -Raw) -notmatch 'The installation directory already exists and is not owned' -or
+            (Get-Content -LiteralPath $log -Raw) -notmatch 'Choose a different path that does not already exist' -or
             (Get-MsiProductState -ProductCode $currentProductCode) -ne -1 -or
             ($WithFile -and ($files.Count -ne 1 -or -not (Test-Path -LiteralPath $marker) -or
                 [IO.File]::ReadAllText($marker) -ne 'Do not remove')) -or

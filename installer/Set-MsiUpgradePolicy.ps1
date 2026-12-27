@@ -88,7 +88,7 @@ try {
     Invoke-MsiQuery -Sql "INSERT INTO ``AppSearch`` (``Property``, ``Signature_``) VALUES ('DATPREVIOUSINSTALL', 'DAT_PreviousDirectory')"
     Invoke-MsiQuery -Sql "INSERT INTO ``DrLocator`` (``Signature_``, ``Path``, ``Depth``) VALUES ('DAT_TargetDirectory', '[INSTALLDIR]', 0)"
     Invoke-MsiQuery -Sql "INSERT INTO ``CompLocator`` (``Signature_``, ``ComponentId``, ``Type``) VALUES ('DAT_PreviousDirectory', '{1C70B1AD-155D-4871-BA72-5CBBBA81DF5B}', 0)"
-    Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectOccupiedDirectory', 19, 'The installation directory already exists and is not owned by the related MSI installation. Choose an empty location or remove the unmanaged installation first.')"
+    Invoke-MsiQuery -Sql "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Target``) VALUES ('DAT_RejectOccupiedDirectory', 19, 'The installation directory already exists and is not owned by the related MSI installation. Choose a different path that does not already exist, or remove the unmanaged installation first.')"
     Invoke-MsiQuery -Sql "UPDATE ``InstallExecuteSequence`` SET ``Sequence`` = 1050 WHERE ``Action`` = 'AppSearch'"
     if (@($tables | Where-Object { $_[0] -eq 'InstallUISequence' }).Count -gt 0) {
         Invoke-MsiQuery -Sql "DELETE FROM ``InstallUISequence`` WHERE ``Action`` = 'AppSearch'"

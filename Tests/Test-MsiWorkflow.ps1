@@ -96,6 +96,7 @@ foreach ($required in @(
     'Get-MsiProductState -ProductCode $upgradeProductCode',
     'Get-MsiProductState -ProductCode $currentProductCode',
     'Get-MsiProductState -ProductCode $sameProductCode',
+    'Choose a different path that does not already exist',
     "Test-OccupiedInstallDirectory -Directory `$similarInstallPath -Name 'similar-product-location' -WithFile -CustomPath",
     'New-MsiRollbackFixture',
     '$link.Arguments -cne $shortcutDefinitions[$index].arguments',
