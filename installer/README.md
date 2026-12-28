@@ -121,13 +121,15 @@ requests repair and re-caching. Do not use the `v` option for first install.
 not the default and may overwrite newer files. Re-caching does not guarantee
 recovery from a damaged or missing Windows Installer cache.
 
-The MSI sets `REBOOT=ReallySuppress` and
-`MSIRESTARTMANAGERCONTROL=DisableShutdown`. Windows Installer can detect files
-in use but is not configured to close applications via Restart Manager. A
-suppressed restart can still be required. Deployment systems should interpret
-`3010` as success requiring restart, `1641` as success with restart initiated,
-and `1618` as another installation in progress. The hosted locked-file test
-observed 3010, but post-restart completion still requires testing.
+The package does not define the `REBOOT` or `MSIRESTARTMANAGERCONTROL` MSI
+properties. `/norestart` is an option on each sample `msiexec` command; it
+suppresses an automatic Windows restart for that invocation but does not
+configure Restart Manager to avoid shutting down applications. Configure and
+test any additional restart-manager behavior through the deployment command or
+policy you use. Deployment systems should interpret `3010` as success requiring
+restart, `1641` as success with restart initiated, and `1618` as another
+installation in progress. The hosted locked-file test observed 3010, but
+post-restart completion still requires testing.
 
 Installer-related pull requests build an unsigned MSI on GitHub-hosted Windows
 runners. They do not publish a release. The
