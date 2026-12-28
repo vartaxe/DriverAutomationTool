@@ -202,11 +202,11 @@ New-Item -Path $sourceDirectory -ItemType Directory | Out-Null
 Copy-Item -LiteralPath $packages[0].FullName -Destination $sourcePackage
 
 function Invoke-MsiExec {
-    param ([string[]]$Arguments, [string]$Operation)
+    param ([string[]]$Arguments, [string]$Operation, [int[]]$AcceptedExitCodes = @(0))
 
     $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
         -ArgumentList $Arguments -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
+    if ($process.ExitCode -notin $AcceptedExitCodes) {
         throw "$Operation failed with msiexec exit code $($process.ExitCode)."
     }
 }
@@ -536,7 +536,7 @@ try {
         try {
             foreach ($registeredCode in @($upgradeProductCode, $currentProductCode, $sameProductCode)) {
                 if ((Get-MsiProductState -ProductCode $registeredCode) -ne -1) {
-                    Invoke-MsiExec -Operation 'MSI cleanup' -Arguments @('/x', $registeredCode, '/qn', '/norestart')
+                    Invoke-MsiExec -Operation 'MSI cleanup' -Arguments @('/x', $registeredCode, '/qn', '/norestart') -AcceptedExitCodes @(0, 3010)
                     if ((Get-MsiProductState -ProductCode $registeredCode) -ne -1) {
                         throw "MSI product remains registered: $registeredCode"
                     }

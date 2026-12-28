@@ -72,18 +72,58 @@ jobs:
           Invoke-WebRequest -Uri $downloadUri.AbsoluteUri -OutFile $installerPath -TimeoutSec 120 -UseBasicParsing -ErrorAction Stop
           $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash
           if ($actualHash -ne $expectedHash) { throw 'Master Packager Dev installer SHA-256 verification failed.' }
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          function Get-MsiProperty {
+            param ([Parameter(Mandatory)][string]$MsiPath, [Parameter(Mandatory)][ValidateSet('ProductCode', 'ProductVersion')][string]$Name)
+            $database = $null
+            $view = $null
+            $record = $null
+            try {
+              $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($MsiPath, 0))
+              $query = "SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = '$Name'"
+              $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($query))
+              [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+              $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+              if ($null -eq $record) { throw "MSI property $Name is missing in $MsiPath." }
+              return $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
+            } finally {
+              if ($null -ne $view) { [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) }
+              foreach ($object in @($record, $view, $database)) {
+                if ($null -ne $object) { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+              }
+            }
+          }
+          $rawProductCode = Get-MsiProperty -MsiPath $installerPath -Name 'ProductCode'
+          $rawProductVersion = Get-MsiProperty -MsiPath $installerPath -Name 'ProductVersion'
+          $guid = [guid]::Empty
+          if (-not [guid]::TryParse($rawProductCode, [ref]$guid) -or $guid -eq [guid]::Empty) {
+            throw "MSI ProductCode is invalid: $rawProductCode"
+          }
+          $productCode = $guid.ToString('B').ToUpperInvariant()
+          $msiProductVersion = [version]$rawProductVersion
           $install = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
             -ArgumentList @('/i', "`"$installerPath`"", '/qn', '/norestart') -Wait -PassThru
           if ($install.ExitCode -notin @(0, 3010)) { throw "mpdev installation failed with exit code $($install.ExitCode)" }
-          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-          $mpdev = Get-Command mpdev -ErrorAction SilentlyContinue
-          if (-not $mpdev) {
-            $found = Get-ChildItem -Path $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA -Filter mpdev.exe -Recurse -ErrorAction SilentlyContinue |
-              Select-Object -First 1
-            if (-not $found) { throw 'mpdev.exe was not found after installation.' }
-            $mpdev = [pscustomobject]@{ Source = $found.FullName }
+          $installedProductVersion = $installer.GetType().InvokeMember(
+            'ProductInfo', 'GetProperty', $null, $installer, @($productCode, 'VersionString'))
+          if ([string]::IsNullOrWhiteSpace([string]$installedProductVersion) -or
+              [version]$installedProductVersion -ne $msiProductVersion) {
+            throw "Installed Master Packager Dev ProductVersion $installedProductVersion does not match MSI ProductVersion $rawProductVersion."
           }
-          Split-Path -Parent $mpdev.Source | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $installLocation = $installer.GetType().InvokeMember(
+            'ProductInfo', 'GetProperty', $null, $installer, @($productCode, 'InstallLocation'))
+          if ([string]::IsNullOrWhiteSpace([string]$installLocation)) {
+            throw 'Master Packager Dev has no registered InstallLocation.'
+          }
+          $installLocation = [IO.Path]::GetFullPath([string]$installLocation)
+          if (-not (Test-Path -LiteralPath $installLocation -PathType Container)) {
+            throw "Registered Master Packager Dev InstallLocation does not exist: $installLocation"
+          }
+          $mpdevExecutables = @(Get-ChildItem -LiteralPath $installLocation -Filter 'mpdev.exe' -File -Recurse -ErrorAction Stop)
+          if ($mpdevExecutables.Count -ne 1) {
+            throw "Expected exactly one mpdev.exe under the registered InstallLocation; found $($mpdevExecutables.Count)."
+          }
+          Split-Path -Parent $mpdevExecutables[0].FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Verify bundled third-party binaries
         shell: powershell

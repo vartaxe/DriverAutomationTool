@@ -63,6 +63,17 @@ Assert-Contains $workflow '82dfdc333a67aa1a4a91744d5a154244880f63d5df63d246efd20
 Assert-Contains $workflow 'cdn.masterpackager.com' 'installer download is restricted to the official CDN'
 Assert-Contains $workflow 'Get-FileHash -LiteralPath $installerPath -Algorithm SHA256' 'installer download is SHA-256 verified'
 Assert-Contains $workflow 'System32\msiexec.exe' 'verified MSI is installed with Windows Installer'
+Assert-Contains $workflow 'OpenDatabase' 'workflow opens the verified MSI database'
+Assert-Contains $workflow "'ProductCode', 'ProductVersion'" 'workflow derives both ProductCode and ProductVersion from MSI properties'
+Assert-Contains $workflow "'ProductInfo', 'GetProperty'" 'workflow resolves installed product information through Windows Installer'
+Assert-Contains $workflow "@(`$productCode, 'VersionString')" 'workflow confirms the installed ProductVersion via Windows Installer VersionString'
+Assert-Contains $workflow '@($productCode, ''InstallLocation'')' 'workflow requires the registered InstallLocation'
+Assert-Contains $workflow "-Filter 'mpdev.exe' -File -Recurse" 'workflow locates mpdev only below the registered InstallLocation'
+Assert-Contains $workflow '$mpdevExecutables.Count -ne 1' 'workflow rejects missing or ambiguous registered mpdev executables'
+Assert-Contains $workflow 'Split-Path -Parent $mpdevExecutables[0].FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append' 'workflow adds only the registered executable directory to GITHUB_PATH'
+if ($workflow -match 'Get-Command\s+mpdev|LOCALAPPDATA|Get-ChildItem\s+-Path\s+\$env:ProgramFiles' ) {
+    throw 'FAILED: workflow must not use ambient mpdev lookup or broad filesystem fallback'
+}
 Assert-Contains $workflow 'Verify release tag is in master' 'tag releases require ancestry in master'
 Assert-Contains $workflow '+refs/heads/master:refs/remotes/origin/master' 'fetch updates the trusted branch reference'
 Assert-Contains $workflow 'git merge-base --is-ancestor $env:GITHUB_SHA origin/master' 'tag target is checked against master'
@@ -116,9 +127,14 @@ foreach ($required in @(
     'Modules\DriverAutomationToolCore\DriverAutomationToolCore.psd1',
     'UI\MainApplication.ps1',
     'if ($installAttempted -and -not $uninstallVerified)',
-    "Invoke-MsiExec -Operation 'MSI cleanup'"
+    "Invoke-MsiExec -Operation 'MSI cleanup'",
+    '[int[]]$AcceptedExitCodes = @(0)',
+    '-AcceptedExitCodes @(0, 3010)'
 )) {
     Assert-Contains $smoke $required "smoke test contains $required"
+}
+if ([regex]::Matches($smoke, '-AcceptedExitCodes').Count -ne 1) {
+    throw 'FAILED: 3010 accepted-exit override must appear only on the narrow cleanup call'
 }
 Write-Host 'PASS: MSI smoke test is PR-only and has preflight and cleanup guards'
 
@@ -132,6 +148,43 @@ $probe = $smokeAst.Find({
         $node.Name -eq 'Test-OccupiedInstallDirectory'
 }, $true)
 if ($null -eq $probe) { throw 'FAILED: occupied-directory probe not found' }
+
+$invokeProbe = $smokeAst.Find({
+    param ($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Invoke-MsiExec'
+}, $true)
+if ($null -eq $invokeProbe) { throw 'FAILED: MSI exec helper not found' }
+& {
+    param ($definition)
+    $exitCode = 3010
+    function Start-Process {
+        param ($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru)
+        return [pscustomobject]@{ ExitCode = $exitCode }
+    }
+    . ([scriptblock]::Create($definition))
+    $defaultFailure = $null
+    try {
+        Invoke-MsiExec -Operation 'regression' -Arguments @('/x', '{TEST-PRODUCT}', '/qn', '/norestart')
+    } catch {
+        $defaultFailure = $_
+    }
+    if ($null -eq $defaultFailure) { throw 'FAILED: msiexec helper must reject 3010 by default' }
+    Invoke-MsiExec -Operation 'cleanup regression' `
+        -Arguments @('/x', '{TEST-PRODUCT}', '/qn', '/norestart') `
+        -AcceptedExitCodes @(0, 3010)
+    $exitCode = 1603
+    $unexpectedFailure = $null
+    try {
+        Invoke-MsiExec -Operation 'cleanup regression' `
+            -Arguments @('/x', '{TEST-PRODUCT}', '/qn', '/norestart') `
+            -AcceptedExitCodes @(0, 3010)
+    } catch {
+        $unexpectedFailure = $_
+    }
+    if ($null -eq $unexpectedFailure) { throw 'FAILED: msiexec cleanup override must still reject exit 1603' }
+} $invokeProbe.Extent.Text
+Write-Host 'PASS: msiexec 3010 is accepted only by the cleanup override'
 
 $originalRunnerTemp = $env:RUNNER_TEMP
 if (-not $env:RUNNER_TEMP) { $env:RUNNER_TEMP = $env:TEMP }
