@@ -29,6 +29,7 @@ $unavailablePackage = Join-Path $sourceDirectory 'DriverAutomationTool.unavailab
 $failurePackage = Join-Path $sourceDirectory 'DriverAutomationTool-failure.msi'
 $customGuardPath = Join-Path $env:RUNNER_TEMP 'dat-msi-occupied-target'
 $otherInstallPath = Join-Path $env:RUNNER_TEMP 'dat-msi-other-install'
+$legacyFixture = Join-Path $env:RUNNER_TEMP 'dat-msi-legacy-fixture.msi'
 $shortcuts = @(
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Driver Automation Tool.lnk'),
     (Join-Path $env:PUBLIC 'Desktop\Driver Automation Tool.lnk')
@@ -39,7 +40,7 @@ $shortcutDefinitions = foreach ($location in @('%PROGRAMDATA%\Microsoft\Windows\
     if ($matches.Count -ne 1) { throw "Expected one package shortcut definition for $location." }
     $matches[0]
 }
-foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath, $otherInstallPath) + $shortcuts) {
+foreach ($path in @($installDirectory, $registryPath, $programDataMarker, $sharedMarker, $sourceDirectory, $customGuardPath, $otherInstallPath, $legacyFixture) + $shortcuts) {
     if (Test-Path -LiteralPath $path) {
         throw "Refusing to overwrite an existing installation directory or test resource: $path"
     }
@@ -130,6 +131,72 @@ function Remove-MsiProducts {
     }
     if ($cleanupFailures.Count -gt 0) {
         throw "MSI cleanup failed: $($cleanupFailures -join '; ')"
+    }
+}
+
+function New-LegacyMsiFixture {
+    Copy-Item -LiteralPath $upgradePackages[0].FullName -Destination $legacyFixture -ErrorAction Stop
+    $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($legacyFixture, 1))
+    try {
+        foreach ($sql in @(
+            "DELETE FROM ``CreateFolder`` WHERE ``Component_`` = 'DAT_InstallDirectory'",
+            "DELETE FROM ``FeatureComponents`` WHERE ``Component_`` = 'DAT_InstallDirectory'",
+            "DELETE FROM ``Component`` WHERE ``Component`` = 'DAT_InstallDirectory'"
+        )) {
+            $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($sql))
+            try {
+                [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+            } finally {
+                [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+            }
+        }
+        $summary = $database.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $database, @(1))
+        try {
+            [void]$summary.GetType().InvokeMember('Property', 'SetProperty', $null, $summary, @(9, [guid]::NewGuid().ToString('B').ToUpperInvariant()))
+            [void]$summary.GetType().InvokeMember('Persist', 'InvokeMethod', $null, $summary, $null)
+        } finally {
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary)
+        }
+        [void]$database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null)
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($database)
+    }
+}
+
+try {
+    New-LegacyMsiFixture
+    & (Join-Path $env:GITHUB_WORKSPACE 'installer\Invoke-MsiDefenderScan.ps1') -MsiPath $legacyFixture
+    $legacyInstall = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/i', ('"{0}"' -f $legacyFixture), '/qn', '/norestart',
+            ('INSTALLDIR="{0}"' -f $otherInstallPath), '/l*v',
+            ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-legacy-install.log'))) -Wait -PassThru
+    $legacyLauncher = Join-Path $otherInstallPath 'Start-DriverAutomationTool.ps1'
+    if ($legacyInstall.ExitCode -ne 0 -or (Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5 -or
+        -not (Test-Path -LiteralPath $legacyLauncher -PathType Leaf)) {
+        throw 'Legacy MSI fixture could not be installed.'
+    }
+    $legacyHash = (Get-FileHash -LiteralPath $legacyLauncher -Algorithm SHA256).Hash
+    $legacyUpgradeLog = Join-Path $env:RUNNER_TEMP 'dat-msi-legacy-upgrade.log'
+    $legacyUpgrade = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/i', ('"{0}"' -f $packages[0].FullName), '/qn', '/norestart',
+            '/l*v', ('"{0}"' -f $legacyUpgradeLog)) -Wait -PassThru
+    if ($legacyUpgrade.ExitCode -ne 1603 -or
+        (Get-Content -LiteralPath $legacyUpgradeLog -Raw) -notmatch 'location cannot be verified' -or
+        (Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5 -or
+        (Get-MsiProductState -ProductCode $currentProductCode) -ne -1 -or
+        (Test-Path -LiteralPath $installDirectory) -or
+        -not (Test-Path -LiteralPath $legacyLauncher -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $legacyLauncher -Algorithm SHA256).Hash -ne $legacyHash) {
+        throw 'An upgrade with an unverifiable legacy location was not safely rejected.'
+    }
+} finally {
+    try {
+        Remove-MsiProducts -ProductCodes @($currentProductCode, $upgradeProductCode)
+    } finally {
+        if (Test-Path -LiteralPath $legacyFixture -PathType Leaf) {
+            Remove-Item -LiteralPath $legacyFixture -Force
+        }
     }
 }
 

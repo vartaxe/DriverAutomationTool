@@ -92,6 +92,8 @@ related MSI installation at that same location. It does not migrate standalone
 copies: move or remove an unmanaged installation before installing the MSI.
 For an installation made with a custom `INSTALLDIR`, specify that same
 directory when upgrading; an upgrade to a different directory is rejected.
+An older MSI lacking the directory marker cannot be upgraded automatically:
+uninstall that MSI first, then install into a directory that does not exist.
 The upstream API configuration contains authentication material and is not
 bundled; on a fresh machine without a cached configuration, API-dependent
 features may be unavailable when the configuration cannot be downloaded.
