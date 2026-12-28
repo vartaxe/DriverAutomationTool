@@ -107,6 +107,8 @@ function Test-OccupiedInstallDirectory {
     $marker = Join-Path $Directory 'unmanaged-file.txt'
     $log = Join-Path $env:RUNNER_TEMP "dat-msi-occupied-$Name.log"
     New-Item -Path $Directory -ItemType Directory -ErrorAction Stop | Out-Null
+    $failure = $null
+    $cleanupFailure = $null
     try {
         if ($WithFile) { [IO.File]::WriteAllText($marker, 'Do not remove') }
         $arguments = @('/i', ('"{0}"' -f $packages[0].FullName), '/qn', '/norestart', '/l*v', ('"{0}"' -f $log))
@@ -122,13 +124,39 @@ function Test-OccupiedInstallDirectory {
             (-not $WithFile -and $files.Count -ne 0)) {
             throw "An unmanaged $Name directory was not safely rejected."
         }
+    } catch {
+        $failure = $_
     } finally {
-        if (Test-Path -LiteralPath $marker -PathType Leaf) { Remove-Item -LiteralPath $marker -Force }
-        if ((Test-Path -LiteralPath $Directory -PathType Container) -and
-            @(Get-ChildItem -LiteralPath $Directory -Force).Count -eq 0) {
-            Remove-Item -LiteralPath $Directory -Force
+        try {
+            if ((Get-MsiProductState -ProductCode $currentProductCode) -ne -1) {
+                $cleanup = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+                    -ArgumentList @('/x', $currentProductCode, '/qn', '/norestart', '/l*v',
+                        ('"{0}"' -f (Join-Path $env:RUNNER_TEMP "dat-msi-occupied-$Name-cleanup.log"))) -Wait -PassThru
+                if ($cleanup.ExitCode -notin @(0, 3010) -or
+                    (Get-MsiProductState -ProductCode $currentProductCode) -ne -1) {
+                    throw "Unexpectedly installed MSI remains registered or uninstall returned exit code $($cleanup.ExitCode)."
+                }
+                if ($cleanup.ExitCode -eq 3010) { Write-Host 'Occupied-directory MSI cleanup requires a restart.' }
+            }
+        } catch {
+            $cleanupFailure = $_
+        }
+        try {
+            if (Test-Path -LiteralPath $marker -PathType Leaf) { Remove-Item -LiteralPath $marker -Force }
+            if ((Test-Path -LiteralPath $Directory -PathType Container) -and
+                @(Get-ChildItem -LiteralPath $Directory -Force).Count -eq 0) {
+                Remove-Item -LiteralPath $Directory -Force
+            }
+        } catch {
+            if ($null -ne $cleanupFailure) { Write-Warning "MSI product cleanup failure: $($cleanupFailure.Exception.Message)" }
+            $cleanupFailure = $_
         }
     }
+    if ($null -ne $cleanupFailure) {
+        if ($null -ne $failure) { Write-Warning "Original occupied-directory test failure: $($failure.Exception.Message)" }
+        throw "Occupied-directory cleanup failed: $($cleanupFailure.Exception.Message)"
+    }
+    if ($null -ne $failure) { throw $failure }
 }
 
 Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'empty'

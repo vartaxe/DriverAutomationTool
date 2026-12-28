@@ -122,6 +122,79 @@ foreach ($required in @(
 }
 Write-Host 'PASS: MSI smoke test is PR-only and has preflight and cleanup guards'
 
+$tokens = $null
+$parseErrors = $null
+$smokeAst = [System.Management.Automation.Language.Parser]::ParseInput($smoke, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -ne 0) { throw 'FAILED: MSI smoke test does not parse' }
+$probe = $smokeAst.Find({
+    param ($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-OccupiedInstallDirectory'
+}, $true)
+if ($null -eq $probe) { throw 'FAILED: occupied-directory probe not found' }
+
+$originalRunnerTemp = $env:RUNNER_TEMP
+if (-not $env:RUNNER_TEMP) { $env:RUNNER_TEMP = $env:TEMP }
+try {
+    foreach ($case in @(
+        @{ ExitCode = 0; Removed = $true; CleanupFails = $false }
+        @{ ExitCode = 3010; Removed = $true; CleanupFails = $false }
+        @{ ExitCode = 3010; Removed = $false; CleanupFails = $true }
+        @{ ExitCode = 1603; Removed = $true; CleanupFails = $true }
+    )) {
+        & {
+            param ($definition, $case)
+            $WarningPreference = 'SilentlyContinue'
+            $state = @{ Registered = $false; Events = [System.Collections.ArrayList]::new() }
+            $currentProductCode = '{TEST-PRODUCT}'
+            $packages = @([pscustomobject]@{ FullName = 'fixture.msi' })
+            function New-Item { param ($Path, $ItemType, $ErrorAction) }
+            function Get-MsiProductState {
+                param ($ProductCode)
+                if ($state.Registered) { return 5 }
+                return -1
+            }
+            function Start-Process {
+                param ($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru)
+                if ($ArgumentList[0] -eq '/i') {
+                    $state.Registered = $true
+                    return [pscustomobject]@{ ExitCode = 0 }
+                }
+                [void]$state.Events.Add('uninstall')
+                if ($case.Removed) { $state.Registered = $false }
+                return [pscustomobject]@{ ExitCode = $case.ExitCode }
+            }
+            function Get-ChildItem { param ($LiteralPath, [switch]$Force) }
+            function Test-Path { param ($LiteralPath, $PathType) return $true }
+            function Remove-Item {
+                param ($LiteralPath, [switch]$Force)
+                [void]$state.Events.Add('resource')
+            }
+            . ([scriptblock]::Create($definition))
+            $message = $null
+            try {
+                Test-OccupiedInstallDirectory -Directory (Join-Path $env:RUNNER_TEMP 'dat-probe') -Name 'regression'
+            } catch {
+                $message = $_.Exception.Message
+            }
+            if ($case.CleanupFails) {
+                if ($message -notlike 'Occupied-directory cleanup failed:*') {
+                    throw "FAILED: uninstall exit $($case.ExitCode) did not report cleanup failure: $message"
+                }
+            } elseif ($message -ne 'An unmanaged regression directory was not safely rejected.') {
+                throw "FAILED: original probe failure was not preserved: $message"
+            }
+            if ($state.Events.Count -lt 2 -or $state.Events[0] -ne 'uninstall' -or
+                $state.Events[1] -ne 'resource') {
+                throw 'FAILED: product cleanup must precede test-resource cleanup'
+            }
+        } $probe.Extent.Text $case
+    }
+} finally {
+    $env:RUNNER_TEMP = $originalRunnerTemp
+}
+Write-Host 'PASS: occupied-directory probes clean unexpected products and preserve failures'
+
 $eventGuard = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
 $release = [regex]::Match($workflow, '(?ms)^  release:\r?\n(?<body>.*)$')
 if (-not $release.Success) {
