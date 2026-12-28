@@ -136,7 +136,9 @@ foreach ($required in @(
     'Modules\DriverAutomationToolCore\DriverAutomationToolCore.psd1',
     'UI\MainApplication.ps1',
     'if ($installAttempted -and -not $uninstallVerified)',
-    "Invoke-MsiExec -Operation 'MSI cleanup'"
+    'Remove-MsiProductIfPresent -ProductCode $currentProductCode',
+    'if ($cleanup.ExitCode -notin @(0, 3010))',
+    'Remove-MsiProducts -ProductCodes @($upgradeProductCode, $currentProductCode, $sameProductCode)'
 )) {
     Assert-Contains $smoke $required "smoke test contains $required"
 }
@@ -146,6 +148,112 @@ $tokens = $null
 $parseErrors = $null
 $smokeAst = [System.Management.Automation.Language.Parser]::ParseInput($smoke, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -gt 0) { throw 'FAILED: MSI smoke test has PowerShell parse errors' }
+$cleanupFunctionAsts = $smokeAst.FindAll({
+    param ($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -in @('Remove-MsiProductIfPresent', 'Remove-MsiProducts', 'Test-OccupiedInstallDirectory')
+}, $true)
+if ($cleanupFunctionAsts.Count -ne 3) { throw 'FAILED: MSI failure-cleanup functions not found' }
+$cleanupFunctionCode = ($cleanupFunctionAsts | ForEach-Object { $_.Extent.Text }) -join "`n"
+
+function Test-MsiFailureCleanup {
+    param ([string]$FunctionCode)
+
+    $currentProductCode = 'probe'
+    $packages = @([pscustomobject]@{ FullName = 'fixture.msi' })
+    $installDirectory = 'C:\fixture'
+    $installed = @{ probe = $false; absent = $false; reboot = $true; stuck = $true; failure = $true; later = $true }
+    $exitCodes = @{ probe = 3010; reboot = 3010; stuck = 3010; failure = 1603; later = 0 }
+    $events = [System.Collections.Generic.List[string]]::new()
+
+    function Get-MsiProductState {
+        param ($ProductCode)
+        $events.Add("state:$ProductCode")
+        if ($installed[$ProductCode]) { return 5 }
+        return -1
+    }
+    function Start-Process {
+        param ($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru)
+        if ($ArgumentList[0] -eq '/i') {
+            $installed.probe = $true
+            $events.Add('install:probe')
+            return [pscustomobject]@{ ExitCode = 0 }
+        }
+        $productCode = $ArgumentList[1]
+        $events.Add("uninstall:$productCode")
+        $exitCode = $exitCodes[$productCode]
+        if ($exitCode -in @(0, 3010) -and $productCode -ne 'stuck') { $installed[$productCode] = $false }
+        return [pscustomobject]@{ ExitCode = $exitCode }
+    }
+    function New-Item {
+        param ($Path, $ItemType, $ErrorAction)
+        $events.Add("create:$Path")
+    }
+    function Get-ChildItem {
+        param ($LiteralPath, [switch]$Force)
+        return @()
+    }
+    function Get-Content {
+        param ($LiteralPath, $Raw)
+        return 'unexpected successful installation'
+    }
+    function Test-Path {
+        param ($LiteralPath, $PathType)
+        return $PathType -eq 'Container'
+    }
+    function Remove-Item {
+        param ($LiteralPath, [switch]$Force)
+        $events.Add("remove:$LiteralPath")
+    }
+
+    Invoke-Expression $FunctionCode
+    $previousRunnerTemp = $env:RUNNER_TEMP
+    try {
+        $env:RUNNER_TEMP = $env:TEMP
+        $failed = $false
+        try {
+            Test-OccupiedInstallDirectory -Directory $installDirectory -Name 'unit'
+        } catch {
+            if ($_.Exception.Message -ne 'An unmanaged unit directory was not safely rejected.') { throw }
+            $failed = $true
+        }
+        if (-not $failed -or $installed.probe -or
+            $events.IndexOf('uninstall:probe') -lt 0 -or
+            $events.IndexOf('remove:C:\fixture') -le $events.IndexOf('uninstall:probe')) {
+            throw "FAILED: occupied-directory failure cleanup ordering: $($events -join ', ')"
+        }
+
+        Remove-MsiProductIfPresent -ProductCode 'absent' -Operation 'test cleanup'
+        Remove-MsiProductIfPresent -ProductCode 'reboot' -Operation 'test cleanup'
+        $stateCheckFailed = $false
+        try {
+            Remove-MsiProductIfPresent -ProductCode 'stuck' -Operation 'test cleanup'
+        } catch {
+            if ($_.Exception.Message -notlike '*did not remove MSI product stuck*') { throw }
+            $stateCheckFailed = $true
+        }
+        $cleanupFailed = $false
+        try {
+            Remove-MsiProducts -ProductCodes @('failure', 'later')
+        } catch {
+            if ($_.Exception.Message -notlike '*failure: MSI cleanup failed with msiexec exit code 1603*') {
+                throw
+            }
+            $cleanupFailed = $true
+        }
+        if (-not $stateCheckFailed -or -not $cleanupFailed -or $installed.reboot -or -not $installed.stuck -or
+            -not $installed.failure -or $installed.later -or
+            $events.Contains('uninstall:absent') -or $events.IndexOf('uninstall:later') -lt 0) {
+            throw "FAILED: MSI cleanup status handling: $($events -join ', ')"
+        }
+    } finally {
+        $env:RUNNER_TEMP = $previousRunnerTemp
+    }
+}
+
+Test-MsiFailureCleanup -FunctionCode $cleanupFunctionCode
+Write-Host 'PASS: MSI cleanup handles occupied probes, restart-required uninstalls, and subsequent fixtures'
+
 $pendingCheck = $smokeAst.Find({
     param ($node)
     $node -is [System.Management.Automation.Language.IfStatementAst] -and

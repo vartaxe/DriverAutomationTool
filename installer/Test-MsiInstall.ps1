@@ -100,6 +100,39 @@ if ((Get-MsiProductState -ProductCode $currentProductCode) -ne -1 -or
     throw 'Refusing to modify an existing MSI product.'
 }
 
+function Remove-MsiProductIfPresent {
+    param ([string]$ProductCode, [string]$Operation)
+
+    if ((Get-MsiProductState -ProductCode $ProductCode) -eq -1) { return }
+
+    $cleanup = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/x', $ProductCode, '/qn', '/norestart', '/l*v',
+            ('"{0}"' -f (Join-Path $env:RUNNER_TEMP 'dat-msi-cleanup.log'))) -Wait -PassThru
+    if ($cleanup.ExitCode -notin @(0, 3010)) {
+        throw "$Operation failed with msiexec exit code $($cleanup.ExitCode)."
+    }
+    if ((Get-MsiProductState -ProductCode $ProductCode) -ne -1) {
+        throw "$Operation did not remove MSI product $ProductCode."
+    }
+    if ($cleanup.ExitCode -eq 3010) { Write-Host "$Operation requires a restart." }
+}
+
+function Remove-MsiProducts {
+    param ([string[]]$ProductCodes)
+
+    $cleanupFailures = [System.Collections.Generic.List[string]]::new()
+    foreach ($registeredCode in $ProductCodes) {
+        try {
+            Remove-MsiProductIfPresent -ProductCode $registeredCode -Operation 'MSI cleanup'
+        } catch {
+            $cleanupFailures.Add("${registeredCode}: $($_.Exception.Message)")
+        }
+    }
+    if ($cleanupFailures.Count -gt 0) {
+        throw "MSI cleanup failed: $($cleanupFailures -join '; ')"
+    }
+}
+
 function Test-OccupiedInstallDirectory {
     param ([string]$Directory, [string]$Name, [switch]$WithFile, [switch]$CustomPath)
 
@@ -121,6 +154,14 @@ function Test-OccupiedInstallDirectory {
             (-not $WithFile -and $files.Count -ne 0)) {
             throw "An unmanaged $Name directory was not safely rejected."
         }
+    } catch {
+        $probeFailure = $_
+        try {
+            Remove-MsiProductIfPresent -ProductCode $currentProductCode -Operation "Occupied-directory $Name probe cleanup"
+        } catch {
+            throw "Occupied-directory $Name probe failed: $($probeFailure.Exception.Message) Cleanup failed: $($_.Exception.Message)"
+        }
+        throw $probeFailure
     } finally {
         if (Test-Path -LiteralPath $marker -PathType Leaf) { Remove-Item -LiteralPath $marker -Force }
         if ((Test-Path -LiteralPath $Directory -PathType Container) -and
@@ -559,17 +600,12 @@ try {
 } finally {
     if ($installAttempted -and -not $uninstallVerified) {
         try {
-            foreach ($registeredCode in @($upgradeProductCode, $currentProductCode, $sameProductCode)) {
-                if ((Get-MsiProductState -ProductCode $registeredCode) -ne -1) {
-                    Invoke-MsiExec -Operation 'MSI cleanup' -Arguments @('/x', $registeredCode, '/qn', '/norestart')
-                    if ((Get-MsiProductState -ProductCode $registeredCode) -ne -1) {
-                        throw "MSI product remains registered: $registeredCode"
-                    }
-                }
-            }
+            Remove-MsiProducts -ProductCodes @($upgradeProductCode, $currentProductCode, $sameProductCode)
         } catch {
-            if ($null -ne $failure) { Write-Warning "Original smoke test failure: $($failure.Exception.Message)" }
-            throw "MSI cleanup failed: $($_.Exception.Message)"
+            if ($null -ne $failure) {
+                throw "Original smoke test failure: $($failure.Exception.Message) Cleanup failed: $($_.Exception.Message)"
+            }
+            throw
         }
     }
 }
