@@ -59,6 +59,7 @@ jobs:
       - name: Install Master Packager Dev
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           $downloadUri = [Uri]'https://cdn.masterpackager.com/installer/dev/2.4.0/mpdev_self_contained_x64_2.4.0.msi'
           $expectedHash = '82dfdc333a67aa1a4a91744d5a154244880f63d5df63d246efd20b1fdf7b2377'
@@ -93,8 +94,58 @@ jobs:
               }
             }
           }
+          function Get-MpdevComponentGuid {
+            param ([Parameter(Mandatory)][string]$MsiPath)
+            $database = $null
+            $view = $null
+            $record = $null
+            try {
+              $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($MsiPath, 0))
+              $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database,
+                @('SELECT `File`, `Component_`, `FileName` FROM `File`'))
+              [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+              $fileRows = @()
+              while ($null -ne ($record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null))) {
+                $fileName = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(3))
+                $longName = ($fileName -split '\|')[-1]
+                if ($longName -ieq 'mpdev.exe') {
+                  $fileRows += [pscustomobject]@{
+                    File = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
+                    Component = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(2))
+                  }
+                }
+                [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
+                $record = $null
+              }
+              if ($fileRows.Count -ne 1) { throw "Expected one mpdev.exe File row in the verified MSI; found $($fileRows.Count)." }
+              [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+              [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+              $view = $null
+              $component = $fileRows[0].Component.Replace("'", "''")
+              $query = "SELECT ``ComponentId``, ``Attributes``, ``KeyPath`` FROM ``Component`` WHERE ``Component`` = '$component'"
+              $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($query))
+              [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+              $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+              if ($null -eq $record) { throw 'The mpdev.exe component is missing from the verified MSI.' }
+              $componentId = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
+              $attributes = $record.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $record, @(2))
+              $keyPath = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(3))
+              $componentGuid = [guid]::Empty
+              if ($keyPath -cne $fileRows[0].File -or ($attributes -band 4) -ne 0 -or
+                  -not [guid]::TryParse($componentId, [ref]$componentGuid) -or $componentGuid -eq [guid]::Empty) {
+                throw 'The verified MSI does not identify mpdev.exe as a file component key path.'
+              }
+              return $componentGuid.ToString('B').ToUpperInvariant()
+            } finally {
+              if ($null -ne $view) { [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) }
+              foreach ($object in @($record, $view, $database)) {
+                if ($null -ne $object) { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+              }
+            }
+          }
           $rawProductCode = Get-MsiProperty -MsiPath $installerPath -Name 'ProductCode'
           $rawProductVersion = Get-MsiProperty -MsiPath $installerPath -Name 'ProductVersion'
+          $mpdevComponentGuid = Get-MpdevComponentGuid -MsiPath $installerPath
           $guid = [guid]::Empty
           if (-not [guid]::TryParse($rawProductCode, [ref]$guid) -or $guid -eq [guid]::Empty) {
             throw "MSI ProductCode is invalid: $rawProductCode"
@@ -110,20 +161,15 @@ jobs:
               [version]$installedProductVersion -ne $msiProductVersion) {
             throw "Installed Master Packager Dev ProductVersion $installedProductVersion does not match MSI ProductVersion $rawProductVersion."
           }
-          $installLocation = $installer.GetType().InvokeMember(
-            'ProductInfo', 'GetProperty', $null, $installer, @($productCode, 'InstallLocation'))
-          if ([string]::IsNullOrWhiteSpace([string]$installLocation)) {
-            throw 'Master Packager Dev has no registered InstallLocation.'
+          $mpdevPath = $installer.GetType().InvokeMember(
+            'ComponentPath', 'GetProperty', $null, $installer, @($productCode, $mpdevComponentGuid))
+          if ([string]::IsNullOrWhiteSpace([string]$mpdevPath) -or
+              -not [IO.Path]::IsPathRooted([string]$mpdevPath) -or
+              [IO.Path]::GetFileName([string]$mpdevPath) -ine 'mpdev.exe' -or
+              -not (Test-Path -LiteralPath $mpdevPath -PathType Leaf)) {
+            throw 'Windows Installer did not resolve the verified mpdev.exe component to an installed executable.'
           }
-          $installLocation = [IO.Path]::GetFullPath([string]$installLocation)
-          if (-not (Test-Path -LiteralPath $installLocation -PathType Container)) {
-            throw "Registered Master Packager Dev InstallLocation does not exist: $installLocation"
-          }
-          $mpdevExecutables = @(Get-ChildItem -LiteralPath $installLocation -Filter 'mpdev.exe' -File -Recurse -ErrorAction Stop)
-          if ($mpdevExecutables.Count -ne 1) {
-            throw "Expected exactly one mpdev.exe under the registered InstallLocation; found $($mpdevExecutables.Count)."
-          }
-          Split-Path -Parent $mpdevExecutables[0].FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Split-Path -Parent $mpdevPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Verify bundled third-party binaries
         shell: powershell

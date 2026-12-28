@@ -67,10 +67,19 @@ Assert-Contains $workflow 'OpenDatabase' 'workflow opens the verified MSI databa
 Assert-Contains $workflow "'ProductCode', 'ProductVersion'" 'workflow derives both ProductCode and ProductVersion from MSI properties'
 Assert-Contains $workflow "'ProductInfo', 'GetProperty'" 'workflow resolves installed product information through Windows Installer'
 Assert-Contains $workflow "@(`$productCode, 'VersionString')" 'workflow confirms the installed ProductVersion via Windows Installer VersionString'
-Assert-Contains $workflow '@($productCode, ''InstallLocation'')' 'workflow requires the registered InstallLocation'
-Assert-Contains $workflow "-Filter 'mpdev.exe' -File -Recurse" 'workflow locates mpdev only below the registered InstallLocation'
-Assert-Contains $workflow '$mpdevExecutables.Count -ne 1' 'workflow rejects missing or ambiguous registered mpdev executables'
-Assert-Contains $workflow 'Split-Path -Parent $mpdevExecutables[0].FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append' 'workflow adds only the registered executable directory to GITHUB_PATH'
+Assert-Contains $workflow 'Get-MpdevComponentGuid -MsiPath $installerPath' 'workflow reads the component from the verified MSI'
+Assert-Contains $workflow 'SELECT `File`, `Component_`, `FileName` FROM `File`' 'workflow examines MSI File rows'
+Assert-Contains $workflow '$fileRows.Count -ne 1' 'workflow rejects missing or ambiguous mpdev File rows'
+Assert-Contains $workflow 'FROM ``Component``' 'workflow examines MSI Component metadata'
+Assert-Contains $workflow '$keyPath -cne $fileRows[0].File' 'workflow requires mpdev.exe to be the component key path'
+Assert-Contains $workflow '($attributes -band 4) -ne 0' 'workflow rejects registry component key paths'
+Assert-Contains $workflow "'ComponentPath', 'GetProperty', `$null, `$installer, @(`$productCode, `$mpdevComponentGuid)" 'workflow resolves the MSI component for the installed product'
+Assert-Contains $workflow "[IO.Path]::GetFileName([string]`$mpdevPath) -ine 'mpdev.exe'" 'workflow requires the installed component path to identify mpdev.exe'
+Assert-Contains $workflow 'Test-Path -LiteralPath $mpdevPath -PathType Leaf' 'workflow requires the resolved executable to exist'
+Assert-Contains $workflow 'Split-Path -Parent $mpdevPath | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append' 'workflow adds only the resolved executable directory to GITHUB_PATH'
+if ($workflow.IndexOf('Get-MpdevComponentGuid -MsiPath $installerPath') -le $workflow.IndexOf('if ($actualHash -ne $expectedHash)')) {
+    throw 'FAILED: component metadata must be read only after MSI hash verification'
+}
 if ($workflow -match 'Get-Command\s+mpdev|LOCALAPPDATA|Get-ChildItem\s+-Path\s+\$env:ProgramFiles' ) {
     throw 'FAILED: workflow must not use ambient mpdev lookup or broad filesystem fallback'
 }
