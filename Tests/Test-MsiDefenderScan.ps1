@@ -291,8 +291,12 @@ try {
 }
 
 $workflow = Get-Content -LiteralPath (Join-Path $repoRoot '.github\workflows\build-installer.yml') -Raw
+$defenderStepIndex = $workflow.IndexOf('name: Scan MSI with Microsoft Defender')
+$smokeTestIndex = $workflow.IndexOf('name: Smoke test MSI lifecycle')
 if (-not $workflow.Contains('run: .\installer\Invoke-MsiDefenderScan.ps1') -or
-    $workflow.IndexOf('name: Scan MSI with Microsoft Defender') -ge $workflow.IndexOf('name: Smoke test MSI lifecycle')) {
+    $defenderStepIndex -lt 0 -or
+    $smokeTestIndex -lt 0 -or
+    $defenderStepIndex -ge $smokeTestIndex) {
     throw 'FAILED: smoke test must remain after the Defender scan gate'
 }
 $env:GITHUB_ACTIONS = $originalActions
