@@ -190,6 +190,19 @@ try {
         (Get-FileHash -LiteralPath $legacyLauncher -Algorithm SHA256).Hash -ne $legacyHash) {
         throw 'An upgrade with an unverifiable legacy location was not safely rejected.'
     }
+    $legacySamePathLog = Join-Path $env:RUNNER_TEMP 'dat-msi-legacy-same-path.log'
+    $legacySamePath = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') `
+        -ArgumentList @('/i', ('"{0}"' -f $packages[0].FullName), '/qn', '/norestart',
+            ('INSTALLDIR="{0}"' -f $otherInstallPath), '/l*v',
+            ('"{0}"' -f $legacySamePathLog)) -Wait -PassThru
+    if ($legacySamePath.ExitCode -ne 1603 -or
+        (Get-Content -LiteralPath $legacySamePathLog -Raw) -notmatch 'installation directory already exists and is not owned' -or
+        (Get-MsiProductState -ProductCode $upgradeProductCode) -ne 5 -or
+        (Get-MsiProductState -ProductCode $currentProductCode) -ne -1 -or
+        -not (Test-Path -LiteralPath $legacyLauncher -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $legacyLauncher -Algorithm SHA256).Hash -ne $legacyHash) {
+        throw 'A same-location upgrade without the legacy marker was not safely rejected.'
+    }
 } finally {
     try {
         Remove-MsiProducts -ProductCodes @($currentProductCode, $upgradeProductCode)
