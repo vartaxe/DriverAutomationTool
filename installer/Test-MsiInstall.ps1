@@ -136,7 +136,7 @@ function Remove-MsiProducts {
 
 function New-LegacyMsiFixture {
     Copy-Item -LiteralPath $upgradePackages[0].FullName -Destination $legacyFixture -ErrorAction Stop
-    $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($legacyFixture, 1))
+    $database = $installer.OpenDatabase($legacyFixture, 1)
     try {
         foreach ($sql in @(
             "DELETE FROM ``CreateFolder`` WHERE ``Component_`` = 'DAT_InstallDirectory'",
