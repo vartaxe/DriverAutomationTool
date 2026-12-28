@@ -56,11 +56,17 @@ try {
     $sequenceQuery = "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'RemoveExistingProducts'"
     $appSearchQuery = "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'AppSearch'"
     $uiAppSearchQuery = "SELECT ``Action`` FROM ``InstallUISequence`` WHERE ``Action`` = 'AppSearch'"
+    $uiSequenceTableQuery = "SELECT ``Name`` FROM ``_Tables`` WHERE ``Name`` = 'InstallUISequence'"
     $originalUpgrade = @(Get-MsiValues -Path $copy -Sql $upgradeQuery -Columns 7)
     $originalProduct = @(Get-MsiValues -Path $copy -Sql $productQuery -Columns 1)
     $originalPackage = Get-MsiPackageCode -Path $copy
     & (Join-Path (Split-Path -Parent $PSScriptRoot) 'installer\Set-MsiUpgradePolicy.ps1') -MsiPath $copy
     $updatedUpgrade = @(Get-MsiValues -Path $copy -Sql $upgradeQuery -Columns 7)
+    $uiSequenceTable = @(Get-MsiValues -Path $copy -Sql $uiSequenceTableQuery -Columns 1 -AllowNoRows)
+    $uiAppSearch = @()
+    if ($uiSequenceTable.Count -gt 0) {
+        $uiAppSearch = @(Get-MsiValues -Path $copy -Sql $uiAppSearchQuery -Columns 1 -AllowNoRows)
+    }
     for ($index = 0; $index -lt 7; $index++) {
         $expected = $originalUpgrade[$index]
         if ($index -eq 4) { $expected = '258' }
@@ -68,7 +74,7 @@ try {
     }
     if ((Get-MsiValues -Path $copy -Sql $sequenceQuery -Columns 1) -ne '1501' -or
         (Get-MsiValues -Path $copy -Sql $appSearchQuery -Columns 1) -ne '1050' -or
-        @(Get-MsiValues -Path $copy -Sql $uiAppSearchQuery -Columns 1 -AllowNoRows).Count -ne 0 -or
+        $uiAppSearch.Count -ne 0 -or
         (Get-MsiValues -Path $copy -Sql $productQuery -Columns 1) -ne $originalProduct[0] -or
         (Get-MsiPackageCode -Path $copy) -eq $originalPackage) {
         throw 'MSI upgrade sequence, UI search placement, or package identity is incorrect.'
